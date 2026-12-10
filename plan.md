@@ -7,6 +7,16 @@
 
 ## Revision log
 
+- **rev 100 (2026-12-10)** — **Spare Parts: request tracking, edit, transport cost, use-from-request, changeable part IDs.**
+  Owner request. (1) A request's `SP-<id>` is its tracking ID and carries **transport cost lines** (cost only; raising a DAMS
+  expense is deferred — "Option B later, after the module is finalised"). (2) **Edit a request:** requesting branch changes
+  quantity / supplying branch / job card / note while REQUESTED, never the part; after Sent only the note; all edits kept in a
+  request history. (3) **Change part ID** as a special permissioned action with a reason, keeping every earlier ID so search,
+  uploads and manual add find the part by any ID (real case: EIC2 in 2024, EIC3 in 2026, old cars still arrive with the old
+  part). (4) **Use on job card from the received request** instead of a separate bill (BILLED ledger row linked to the request).
+  *Migration:* V52 (add-only) — `inv_part_code_history`, `inv_transfer_cost`, `inv_transfer_event`; no existing row changes.
+  *Docs:* AGENT.md, `docs/modules/spare-parts.md`, help pages for the Spare Parts roles.
+
 - **rev 99 (2026-11-20)** — **Database connections give up after 3 s and retry, instead of hanging 10–15 s.** Intermittent
   `Connect timed out` / `UnknownHostException` / "Connection is not available" errors (Nov 10–11) and failing GitHub SSH pulls
   (Nov 20) trace to packet loss on the VPS→Neon and VPS→GitHub routes in third-party carrier networks (provider's own first hops

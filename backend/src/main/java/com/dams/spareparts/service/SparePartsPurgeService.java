@@ -2,7 +2,10 @@ package com.dams.spareparts.service;
 
 import com.dams.spareparts.repository.InvImportRepository;
 import com.dams.spareparts.repository.InvMovementRepository;
+import com.dams.spareparts.repository.InvPartCodeHistoryRepository;
 import com.dams.spareparts.repository.InvPartRepository;
+import com.dams.spareparts.repository.InvTransferCostRepository;
+import com.dams.spareparts.repository.InvTransferEventRepository;
 import com.dams.spareparts.repository.InvRolePermissionRepository;
 import com.dams.spareparts.repository.InvStockRepository;
 import com.dams.spareparts.repository.InvTransferRepository;
@@ -29,19 +32,28 @@ public class SparePartsPurgeService {
     private final InvStockRepository stockRepo;
     private final InvRolePermissionRepository permissionRepo;
     private final InvPartRepository partRepo;
+    private final InvPartCodeHistoryRepository codeHistoryRepo;
+    private final InvTransferCostRepository costRepo;
+    private final InvTransferEventRepository eventRepo;
 
     public SparePartsPurgeService(InvMovementRepository movementRepo,
                                   InvTransferRepository transferRepo,
                                   InvImportRepository importRepo,
                                   InvStockRepository stockRepo,
                                   InvRolePermissionRepository permissionRepo,
-                                  InvPartRepository partRepo) {
+                                  InvPartRepository partRepo,
+                                  InvPartCodeHistoryRepository codeHistoryRepo,
+                                  InvTransferCostRepository costRepo,
+                                  InvTransferEventRepository eventRepo) {
         this.movementRepo = movementRepo;
         this.transferRepo = transferRepo;
         this.importRepo = importRepo;
         this.stockRepo = stockRepo;
         this.permissionRepo = permissionRepo;
         this.partRepo = partRepo;
+        this.codeHistoryRepo = codeHistoryRepo;
+        this.costRepo = costRepo;
+        this.eventRepo = eventRepo;
     }
 
     /** True once the organization has any stock history. */
@@ -54,12 +66,15 @@ public class SparePartsPurgeService {
     @Transactional
     public void purge(long orgId) {
         long movements = movementRepo.deleteByOrgId(orgId);
+        long events = eventRepo.deleteByOrgId(orgId);
+        long costs = costRepo.deleteByOrgId(orgId);
         long transfers = transferRepo.deleteByOrgId(orgId);
         long imports = importRepo.deleteByOrgId(orgId);
         long stock = stockRepo.deleteByOrgId(orgId);
         long permissions = permissionRepo.deleteByOrgId(orgId);
+        long codeHistory = codeHistoryRepo.deleteByOrgId(orgId);
         long parts = partRepo.deleteByOrgId(orgId);
-        log.info("Spare Parts purge: orgId={} deleted movements={} transfers={} imports={} stock={} permissions={} parts={}",
-            orgId, movements, transfers, imports, stock, permissions, parts);
+        log.info("Spare Parts purge: orgId={} deleted movements={} transfers={} imports={} stock={} permissions={} parts={} requestEvents={} transportCosts={} codeHistory={}",
+            orgId, movements, transfers, imports, stock, permissions, parts, events, costs, codeHistory);
     }
 }

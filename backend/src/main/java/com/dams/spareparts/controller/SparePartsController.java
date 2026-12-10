@@ -11,19 +11,27 @@ import com.dams.spareparts.dto.SparePartsDtos.ImportConfirm;
 import com.dams.spareparts.dto.SparePartsDtos.ImportPreview;
 import com.dams.spareparts.dto.SparePartsDtos.ImportResult;
 import com.dams.spareparts.dto.SparePartsDtos.MovementRow;
+import com.dams.spareparts.dto.SparePartsDtos.PartCodeChange;
+import com.dams.spareparts.dto.SparePartsDtos.PartCodeChangeResult;
+import com.dams.spareparts.dto.SparePartsDtos.PartCodeHistoryRow;
 import com.dams.spareparts.dto.SparePartsDtos.PermissionGrid;
 import com.dams.spareparts.dto.SparePartsDtos.PermissionUpdate;
 import com.dams.spareparts.dto.SparePartsDtos.StockPage;
+import com.dams.spareparts.dto.SparePartsDtos.TransferCostCreate;
 import com.dams.spareparts.dto.SparePartsDtos.TransferCreate;
+import com.dams.spareparts.dto.SparePartsDtos.TransferDetail;
+import com.dams.spareparts.dto.SparePartsDtos.TransferEdit;
 import com.dams.spareparts.dto.SparePartsDtos.TransferReason;
 import com.dams.spareparts.dto.SparePartsDtos.TransferRow;
 import com.dams.spareparts.dto.SparePartsDtos.TransferSend;
+import com.dams.spareparts.dto.SparePartsDtos.TransferUse;
 import com.dams.spareparts.entity.ImportMode;
 import com.dams.spareparts.entity.MovementType;
 import com.dams.spareparts.entity.TransferStatus;
 import com.dams.spareparts.service.SparePartsAccess;
 import com.dams.spareparts.service.SparePartsDashboardService;
 import com.dams.spareparts.service.SparePartsImportService;
+import com.dams.spareparts.service.SparePartsPartIdService;
 import com.dams.spareparts.service.SparePartsPermissionService;
 import com.dams.spareparts.service.SparePartsStockService;
 import com.dams.spareparts.service.SparePartsTransferService;
@@ -37,6 +45,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -67,13 +76,16 @@ public class SparePartsController {
     private final SparePartsTransferService transferService;
     private final SparePartsPermissionService permissionService;
     private final SparePartsDashboardService dashboardService;
+    private final SparePartsPartIdService partIdService;
 
     public SparePartsController(SparePartsAccess access,
                                 SparePartsStockService stockService,
                                 SparePartsImportService importService,
                                 SparePartsTransferService transferService,
                                 SparePartsPermissionService permissionService,
-                                SparePartsDashboardService dashboardService) {
+                                SparePartsDashboardService dashboardService,
+                                SparePartsPartIdService partIdService) {
+        this.partIdService = partIdService;
         this.access = access;
         this.stockService = stockService;
         this.importService = importService;
@@ -207,6 +219,57 @@ public class SparePartsController {
     @Operation(summary = "Requesting branch withdraws a request that has not been sent (reason required)")
     public TransferRow cancel(@PathVariable Long id, @Valid @RequestBody TransferReason body) {
         return transferService.cancel(id, body.reason());
+    }
+
+    @GetMapping("/transfers/{id}")
+    @PreAuthorize(VIEWERS)
+    @Operation(summary = "One request with its transport cost lines, history and the job-card bills made from it")
+    public TransferDetail transfer(@PathVariable Long id) {
+        return transferService.detail(id);
+    }
+
+    @PatchMapping("/transfers/{id}")
+    @PreAuthorize(VIEWERS)
+    @Operation(summary = "Edit a request: everything but the part while REQUESTED (requesting branch); the note until received")
+    public TransferRow editTransfer(@PathVariable Long id, @Valid @RequestBody TransferEdit body) {
+        return transferService.edit(id, body);
+    }
+
+    @PostMapping("/transfers/{id}/costs")
+    @PreAuthorize(VIEWERS)
+    @Operation(summary = "Add a transport cost line to a request (cost only, no expense or cash effect)")
+    public TransferRow addCost(@PathVariable Long id, @Valid @RequestBody TransferCostCreate body) {
+        return transferService.addCost(id, body);
+    }
+
+    @PostMapping("/transfers/{id}/costs/{costId}/void")
+    @PreAuthorize(VIEWERS)
+    @Operation(summary = "Void a wrong transport cost line (reason required; lines are never deleted)")
+    public TransferRow voidCost(@PathVariable Long id, @PathVariable Long costId, @Valid @RequestBody TransferReason body) {
+        return transferService.voidCost(id, costId, body.reason());
+    }
+
+    @PostMapping("/transfers/{id}/use")
+    @PreAuthorize(VIEWERS)
+    @Operation(summary = "Use received units on a job card from the same request (a bill linked to the request)")
+    public TransferRow useTransfer(@PathVariable Long id, @Valid @RequestBody TransferUse body) {
+        return transferService.use(id, body);
+    }
+
+    // --- part IDs ---
+
+    @PostMapping("/parts/{id}/change-code")
+    @PreAuthorize(VIEWERS)
+    @Operation(summary = "Special operation: give a part a new ID; earlier IDs stay searchable (reason required)")
+    public PartCodeChangeResult changePartCode(@PathVariable Long id, @Valid @RequestBody PartCodeChange body) {
+        return partIdService.changeCode(id, body);
+    }
+
+    @GetMapping("/parts/{id}/history")
+    @PreAuthorize(VIEWERS)
+    @Operation(summary = "Every earlier ID of a part, newest change first")
+    public List<PartCodeHistoryRow> partHistory(@PathVariable Long id) {
+        return partIdService.history(id);
     }
 
     // --- Owner ---

@@ -65,6 +65,7 @@ public class SparePartsStockService {
     private final InvTransferRepository transferRepo;
     private final InvJobCardLookupRepository jobCardLookup;
     private final StockLedgerService ledger;
+    private final PartCodes partCodes;
 
     public SparePartsStockService(SparePartsAccess access,
                                   BranchRepository branchRepo,
@@ -74,7 +75,9 @@ public class SparePartsStockService {
                                   InvMovementRepository movementRepo,
                                   InvTransferRepository transferRepo,
                                   InvJobCardLookupRepository jobCardLookup,
-                                  StockLedgerService ledger) {
+                                  StockLedgerService ledger,
+                                  PartCodes partCodes) {
+        this.partCodes = partCodes;
         this.access = access;
         this.branchRepo = branchRepo;
         this.userRepo = userRepo;
@@ -104,6 +107,7 @@ public class SparePartsStockService {
         Map<Long, List<InvStock>> stockByPart = parts.isEmpty() ? Map.of()
             : stockRepo.findByOrgIdAndPartIdIn(orgId, parts.stream().map(InvPart::getId).toList()).stream()
                 .collect(Collectors.groupingBy(InvStock::getPartId));
+        Map<Long, List<String>> earlier = partCodes.earlierCodes(orgId, parts.stream().map(InvPart::getId).toList());
         Map<Long, Integer> inTransit = new HashMap<>();
         for (Object[] row : transferRepo.inTransitByPart(orgId)) {
             inTransit.put((Long) row[0], ((Number) row[1]).intValue());
@@ -126,7 +130,7 @@ public class SparePartsStockService {
             BigDecimal price = part.getUnitPrice();
             BigDecimal value = price == null ? BigDecimal.ZERO : price.multiply(BigDecimal.valueOf(total));
             rows.add(new StockRow(part.getId(), part.getPartCode(), part.getDescription(), price, cells, total,
-                inTransit.getOrDefault(part.getId(), 0), value));
+                inTransit.getOrDefault(part.getId(), 0), value, earlier.getOrDefault(part.getId(), List.of())));
         }
         return new StockPage(rows, truncated);
     }
@@ -202,7 +206,7 @@ public class SparePartsStockService {
             throw DamsException.badRequest("Price cannot be below zero");
         }
 
-        InvPart part = partRepo.findByOrgIdAndPartCode(caller.orgId(), code).orElse(null);
+        InvPart part = partCodes.resolveOne(caller.orgId(), code);   // an earlier ID finds the same part
         if (part == null) {
             part = new InvPart();
             part.setOrgId(caller.orgId());
@@ -248,10 +252,20 @@ public class SparePartsStockService {
     public ActionResult bill(BillRequest request) {
         Caller caller = access.requireViewer();
         access.require(caller, SparePermission.BILL_PART, request.branchId());
-        Branch branch = requireActiveBranch(caller.orgId(), request.branchId());
-        InvPart part = requirePart(caller.orgId(), request.partId());
+        return post(caller, request.branchId(), request.partId(), request.quantity(), request.jobCardNo(),
+            request.vehicleNo(), request.note(), null);
+    }
 
-        String jobCard = SparePartsText.cleanNumberText(request.jobCardNo());
+    /**
+     * The shared billing step (a normal bill, or a use made from a received branch request). The CALLER has already
+     * checked the BILL_PART permission at {@code branchId}. {@code transferId} links the ledger row to the request.
+     */
+    ActionResult post(Caller caller, Long branchId, Long partId, int quantity, String jobCardRaw, String vehicleRaw,
+                      String note, Long transferId) {
+        Branch branch = requireActiveBranch(caller.orgId(), branchId);
+        InvPart part = requirePart(caller.orgId(), partId);
+
+        String jobCard = SparePartsText.cleanNumberText(jobCardRaw);
         if (jobCard.isEmpty()) {
             throw DamsException.badRequest("Job card number is required");
         }
@@ -261,16 +275,16 @@ public class SparePartsStockService {
 
         int held = stockRepo.findByOrgIdAndBranchIdAndPartId(caller.orgId(), branch.getId(), part.getId())
             .map(InvStock::getQuantity).orElse(0);
-        if (held < request.quantity()) {
+        if (held < quantity) {
             throw DamsException.badRequest(branch.getCode() + " holds " + held + " of " + part.getPartCode()
-                + " (" + part.getDescription() + "), so " + request.quantity() + " cannot be billed");
+                + " (" + part.getDescription() + "), so " + quantity + " cannot be billed");
         }
 
-        String vehicle = SparePartsText.normalizeVehicleNo(request.vehicleNo());
+        String vehicle = SparePartsText.normalizeVehicleNo(vehicleRaw);
         StockLedgerService.Posted posted = ledger.post(new StockLedgerService.Posting(
             caller.orgId(), branch.getId(), part.getId(), MovementType.BILLED,
-            -request.quantity(), null, null, jobCard, vehicle.isEmpty() ? null : vehicle,
-            request.note() == null || request.note().isBlank() ? null : request.note().trim(), null, null, caller.userId()));
+            -quantity, null, null, jobCard, vehicle.isEmpty() ? null : vehicle,
+            note == null || note.isBlank() ? null : note.trim(), null, transferId, caller.userId()));
         return new ActionResult(part.getId(), posted.after(), posted.movementId());
     }
 

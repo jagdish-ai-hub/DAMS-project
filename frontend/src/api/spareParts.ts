@@ -27,6 +27,7 @@ export type SparePermissionKey =
   | 'UPLOAD_ADD'
   | 'CORRECT_QTY'
   | 'EXPORT'
+  | 'CHANGE_PART_ID'
 
 export interface StockCell {
   branchId: number
@@ -43,6 +44,8 @@ export interface StockRow {
   totalQuantity: number
   inTransit: number
   totalValue: number
+  /** IDs this part carried before (oldest first): searchable like the current one. */
+  earlierCodes: string[]
 }
 
 export interface StockPage {
@@ -151,6 +154,53 @@ export interface TransferRow {
   canReceive: boolean
   canDecline: boolean
   canCancel: boolean
+  partEarlierCodes: string[]
+  /** Sum of the transport cost lines that are not voided. */
+  transportTotal: number
+  /** Units already used on job cards from this request. */
+  qtyUsed: number
+  canEdit: boolean
+  /** Quantity, supplying branch and job card may change too (not just the note). */
+  canEditAll: boolean
+  canUse: boolean
+  canAddCost: boolean
+}
+
+export interface TransferCostRow {
+  id: number
+  costDate: string
+  amount: number
+  carrier: string | null
+  note: string | null
+  createdByName: string
+  createdAt: string
+  voided: boolean
+  voidedByName: string | null
+  voidedAt: string | null
+  voidReason: string | null
+}
+
+export interface TransferEventRow {
+  id: number
+  type: 'EDITED' | 'COST_ADDED' | 'COST_VOIDED' | 'USED'
+  detail: string | null
+  userName: string
+  createdAt: string
+}
+
+export interface TransferDetail {
+  request: TransferRow
+  costs: TransferCostRow[]
+  events: TransferEventRow[]
+  uses: MovementRow[]
+}
+
+export interface PartCodeHistoryRow {
+  oldCode: string
+  newCode: string
+  reason: string
+  userName: string
+  changedAt: string
 }
 
 export interface PermissionGrid {
@@ -250,6 +300,35 @@ export const sparePartsApi = {
 
   cancelTransfer(id: number, reason: string) {
     return api.post<TransferRow>(`${BASE}/transfers/${id}/cancel`, { reason })
+  },
+
+  transfer(id: number) {
+    return api.get<TransferDetail>(`${BASE}/transfers/${id}`)
+  },
+
+  /** quantity / fromBranchId null = unchanged; jobCardNo and note replace what is there (blank clears). */
+  editTransfer(id: number, body: { quantity?: number | null; fromBranchId?: number | null; jobCardNo: string; note: string }) {
+    return api.patch<TransferRow>(`${BASE}/transfers/${id}`, body)
+  },
+
+  addTransferCost(id: number, body: { costDate: string; amount: number; carrier?: string; note?: string }) {
+    return api.post<TransferRow>(`${BASE}/transfers/${id}/costs`, body)
+  },
+
+  voidTransferCost(id: number, costId: number, reason: string) {
+    return api.post<TransferRow>(`${BASE}/transfers/${id}/costs/${costId}/void`, { reason })
+  },
+
+  useTransfer(id: number, body: { quantity: number; jobCardNo?: string; vehicleNo?: string; note?: string }) {
+    return api.post<TransferRow>(`${BASE}/transfers/${id}/use`, body)
+  },
+
+  changePartCode(partId: number, body: { newCode: string; reason: string }) {
+    return api.post<{ partId: number; oldCode: string; newCode: string }>(`${BASE}/parts/${partId}/change-code`, body)
+  },
+
+  partHistory(partId: number) {
+    return api.get<PartCodeHistoryRow[]>(`${BASE}/parts/${partId}/history`)
   },
 
   dashboard() {

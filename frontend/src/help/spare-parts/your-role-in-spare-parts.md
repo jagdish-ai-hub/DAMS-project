@@ -16,6 +16,7 @@ What else you can do depends on what your Owner has allowed. The usual setting:
 | Ask another branch / mark sent or received | Yes | Yes |
 | Upload the Excel sheet, add a part | — | Yes |
 | Correct a quantity | — | Yes |
+| Change a part's ID (special) | — | Yes |
 | Export to Excel | — | Yes |
 
 If a button you expect is missing, the Owner has not allowed it for your role. They can change it in **Masters → Spare Parts**.

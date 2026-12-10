@@ -160,6 +160,18 @@ branches via `user_branch_access`) and also usable as Owner-granted extra roles:
 - Stock is never overwritten: every change is an append-only row in the stock ledger
   (`inv_movement`) and the branch quantity is the running total. A mistake is fixed by a
   correcting row, never an edit or delete.
+- **Branch requests (rev 100):** a request keeps its request number (`SP-<id>`) as its
+  tracking ID. While REQUESTED the requesting branch may edit everything except the part
+  (quantity, supplying branch, job card, note); after Sent only the note and transport cost
+  change; every edit is written to a request history. Either branch records **transport
+  cost lines** against the request (cost only — no cash-drawer or DAMS-expense effect yet).
+  Once RECEIVED the requesting branch **uses** the part from the same request (a BILLED
+  ledger row linked to the request, same job-card/claim rules) instead of a separate bill.
+- **Part IDs change over time (rev 100):** Eicher can give a part a new ID (EIC2 in 2024,
+  EIC3 in 2026) while old cars still carry the old part. A special **Change part ID**
+  action (own permission, written reason) renames the part's current code and keeps every
+  earlier ID in a history; stock and ledger stay on the same part. Search, uploads and
+  manual add find the part by **any** ID, current or earlier.
 
 ## Multi-tenancy
 

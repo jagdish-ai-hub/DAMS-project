@@ -3,12 +3,20 @@ package com.dams.spareparts;
 import com.dams.spareparts.entity.InvImport;
 import com.dams.spareparts.entity.InvMovement;
 import com.dams.spareparts.entity.InvPart;
+import com.dams.spareparts.entity.InvPartCodeHistory;
+import com.dams.spareparts.entity.InvTransferCost;
+import com.dams.spareparts.entity.InvTransferEvent;
+import com.dams.spareparts.entity.MovementType;
 import com.dams.spareparts.entity.InvStock;
 import com.dams.spareparts.entity.InvTransfer;
 import com.dams.spareparts.entity.TransferStatus;
 import com.dams.spareparts.repository.InvImportRepository;
 import com.dams.spareparts.repository.InvMovementRepository;
+import com.dams.spareparts.repository.InvPartCodeHistoryRepository;
 import com.dams.spareparts.repository.InvPartRepository;
+import com.dams.spareparts.repository.InvTransferCostRepository;
+import com.dams.spareparts.repository.InvTransferEventRepository;
+import com.dams.spareparts.service.PartCodes;
 import com.dams.spareparts.repository.InvStockRepository;
 import com.dams.spareparts.repository.InvTransferRepository;
 import org.springframework.data.domain.PageImpl;
@@ -45,12 +53,19 @@ final class FakeInventory {
     final Map<Long, InvTransfer> transfers = new LinkedHashMap<>();
     final Map<Long, InvPart> parts = new LinkedHashMap<>();
     final List<InvImport> imports = new ArrayList<>();
+    final List<InvPartCodeHistory> codeHistory = new ArrayList<>();
+    final List<InvTransferCost> costs = new ArrayList<>();
+    final List<InvTransferEvent> events = new ArrayList<>();
 
     final InvStockRepository stockRepo = mock(InvStockRepository.class);
     final InvMovementRepository movementRepo = mock(InvMovementRepository.class);
     final InvTransferRepository transferRepo = mock(InvTransferRepository.class);
     final InvPartRepository partRepo = mock(InvPartRepository.class);
     final InvImportRepository importRepo = mock(InvImportRepository.class);
+    final InvPartCodeHistoryRepository historyRepo = mock(InvPartCodeHistoryRepository.class);
+    final InvTransferCostRepository costRepo = mock(InvTransferCostRepository.class);
+    final InvTransferEventRepository eventRepo = mock(InvTransferEventRepository.class);
+    final PartCodes partCodes = new PartCodes(partRepo, historyRepo);
 
     private long nextId = 100;
 
@@ -138,9 +153,69 @@ final class FakeInventory {
         when(partRepo.search(anyLong(), anyString(), any(Pageable.class))).thenAnswer(inv -> {
             String q = inv.<String>getArgument(1).toLowerCase();
             return parts.values().stream()
-                .filter(p -> q.isEmpty() || p.getPartCode().toLowerCase().contains(q) || p.getDescription().toLowerCase().contains(q))
+                .filter(p -> q.isEmpty() || p.getPartCode().toLowerCase().contains(q) || p.getDescription().toLowerCase().contains(q)
+                    || codeHistory.stream().anyMatch(h -> h.getPartId().equals(p.getId()) && h.getOldCode().toLowerCase().contains(q)))
                 .sorted(Comparator.comparing(InvPart::getPartCode)).collect(Collectors.toList());
         });
+
+        // movement queries used by requests
+        when(movementRepo.usedByTransfer(anyLong(), anyCollection())).thenAnswer(inv -> {
+            java.util.Collection<Long> ids = inv.getArgument(1);
+            Map<Long, Long> sums = new LinkedHashMap<>();
+            ledger.stream().filter(m -> m.getMovementType() == MovementType.BILLED && m.getTransferId() != null && ids.contains(m.getTransferId()))
+                .forEach(m -> sums.merge(m.getTransferId(), (long) -m.getQtyChange(), Long::sum));
+            List<Object[]> rows = new ArrayList<>();
+            sums.forEach((t, q) -> rows.add(new Object[]{t, q}));
+            return rows;
+        });
+        when(movementRepo.findByOrgIdAndTransferIdAndMovementTypeOrderByIdAsc(anyLong(), anyLong(), any(MovementType.class))).thenAnswer(inv ->
+            ledger.stream().filter(m -> inv.<Long>getArgument(1).equals(m.getTransferId()) && m.getMovementType() == inv.<MovementType>getArgument(2))
+                .collect(Collectors.toList()));
+        when(transferRepo.findByIdAndOrgId(anyLong(), anyLong())).thenAnswer(inv -> Optional.ofNullable(transfers.get(inv.<Long>getArgument(0))));
+
+        // part ID history, transport cost, request history
+        when(historyRepo.save(any(InvPartCodeHistory.class))).thenAnswer(inv -> {
+            InvPartCodeHistory h = inv.getArgument(0);
+            ReflectionTestUtils.setField(h, "id", nextId++);
+            codeHistory.add(h);
+            return h;
+        });
+        when(historyRepo.findByOrgIdAndOldCodeIn(anyLong(), anyCollection())).thenAnswer(inv -> {
+            java.util.Collection<String> codes = inv.getArgument(1);
+            return codeHistory.stream().filter(h -> codes.contains(h.getOldCode())).collect(Collectors.toList());
+        });
+        when(historyRepo.findByOrgIdAndPartIdIn(anyLong(), anyCollection())).thenAnswer(inv -> {
+            java.util.Collection<Long> ids = inv.getArgument(1);
+            return codeHistory.stream().filter(h -> ids.contains(h.getPartId())).collect(Collectors.toList());
+        });
+        when(historyRepo.findByOrgIdAndPartIdOrderByIdDesc(anyLong(), anyLong())).thenAnswer(inv ->
+            codeHistory.stream().filter(h -> h.getPartId().equals(inv.<Long>getArgument(1)))
+                .sorted(Comparator.comparing(InvPartCodeHistory::getId).reversed()).collect(Collectors.toList()));
+        when(costRepo.save(any(InvTransferCost.class))).thenAnswer(inv -> {
+            InvTransferCost c = inv.getArgument(0);
+            if (c.getId() == null) {
+                ReflectionTestUtils.setField(c, "id", nextId++);
+                costs.add(c);
+            }
+            return c;
+        });
+        when(costRepo.findByOrgIdAndTransferIdIn(anyLong(), anyCollection())).thenAnswer(inv -> {
+            java.util.Collection<Long> ids = inv.getArgument(1);
+            return costs.stream().filter(c -> ids.contains(c.getTransferId())).collect(Collectors.toList());
+        });
+        when(costRepo.findByOrgIdAndTransferIdOrderByIdAsc(anyLong(), anyLong())).thenAnswer(inv ->
+            costs.stream().filter(c -> c.getTransferId().equals(inv.<Long>getArgument(1))).collect(Collectors.toList()));
+        when(costRepo.findByIdAndOrgIdAndTransferId(anyLong(), anyLong(), anyLong())).thenAnswer(inv ->
+            costs.stream().filter(c -> c.getId().equals(inv.<Long>getArgument(0)) && c.getTransferId().equals(inv.<Long>getArgument(2))).findFirst());
+        when(eventRepo.save(any(InvTransferEvent.class))).thenAnswer(inv -> {
+            InvTransferEvent e = inv.getArgument(0);
+            ReflectionTestUtils.setField(e, "id", nextId++);
+            events.add(e);
+            return e;
+        });
+        when(eventRepo.findByOrgIdAndTransferIdOrderByIdDesc(anyLong(), anyLong())).thenAnswer(inv ->
+            events.stream().filter(e -> e.getTransferId().equals(inv.<Long>getArgument(1)))
+                .sorted(Comparator.comparing(InvTransferEvent::getId).reversed()).collect(Collectors.toList()));
 
         // imports
         when(importRepo.save(any(InvImport.class))).thenAnswer(inv -> {

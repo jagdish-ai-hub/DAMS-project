@@ -1,7 +1,7 @@
 # DAMS database schema
 
 The whole PostgreSQL schema as Mermaid diagrams (GitHub draws them). It is **generated from the real database** with every
-Flyway migration applied — 34 tables, 89 foreign keys — so it matches the code. Regenerate it after adding a
+Flyway migration applied — 43 tables, 121 foreign keys — so it matches the code. Regenerate it after adding a
 migration: `python3 scripts/generate-db-diagram.py` (see the top of that script).
 
 **How to read it:** `PK` primary key · `FK` foreign key · `UK` unique. A solid crow’s-foot line `}o--||` means *many rows point at
@@ -49,6 +49,30 @@ erDiagram
     bigint id PK
   }
   expense_sub_category {
+    bigint id PK
+  }
+  inv_import {
+    bigint id PK
+  }
+  inv_movement {
+    bigint id PK
+  }
+  inv_part {
+    bigint id PK
+  }
+  inv_part_code_history {
+    bigint id PK
+  }
+  inv_stock {
+    bigint id PK
+  }
+  inv_transfer {
+    bigint id PK
+  }
+  inv_transfer_cost {
+    bigint id PK
+  }
+  inv_transfer_event {
     bigint id PK
   }
   job_card {
@@ -100,16 +124,24 @@ erDiagram
   expense_line }o--|| expense_sub_category : "sub_category_id"
   expense_line }o--|| expense_mode : "expense_mode_id"
   expense_line }o--o| bank : "bank_id"
+  inv_movement }o--|| inv_part : "part_id"
+  inv_movement }o--o| inv_import : "import_id"
+  inv_movement }o--o| inv_transfer : "transfer_id"
   cash_document }o--o| bank : "bank_id"
   job_card }o--o| claim_type : "claim_type_id"
   receive_business_status_role }o--|| receive_business_status : "status_id"
   expense_document }o--o| customer : "customer_id"
   expense_document }o--o| vehicle : "vehicle_id"
+  inv_stock }o--|| inv_part : "part_id"
   receiver_category }o--|| receiver : "receiver_id"
   receiver_category }o--|| expense_category : "expense_category_id"
+  inv_transfer }o--|| inv_part : "part_id"
+  inv_part_code_history }o--|| inv_part : "part_id"
+  inv_transfer_cost }o--|| inv_transfer : "transfer_id"
+  inv_transfer_event }o--|| inv_transfer : "transfer_id"
 ```
 
-Tables with no link left to draw here (they only point at `organization`, `branch` or `app_user`, or — for `audit_event` and `attachment` — at any kind of document by type and id): `ai_query_log`, `app_user`, `attachment`, `audit_event`, `branch`, `branch_cash_opening`, `cash_day_close`, `document_sequence`, `organization`, `platform_setting`, `upi_vpa`, `user_branch_access`, `user_role_grant`.
+Tables with no link left to draw here (they only point at `organization`, `branch` or `app_user`, or — for `audit_event` and `attachment` — at any kind of document by type and id): `ai_query_log`, `app_user`, `attachment`, `audit_event`, `branch`, `branch_cash_opening`, `cash_day_close`, `document_sequence`, `inv_role_permission`, `organization`, `platform_setting`, `upi_vpa`, `user_branch_access`, `user_role_grant`.
 
 ## 2. People, branches and the organisation
 
@@ -166,6 +198,15 @@ erDiagram
   expense_document {
     bigint id PK
   }
+  inv_movement {
+    bigint id PK
+  }
+  inv_stock {
+    bigint id PK
+  }
+  inv_transfer {
+    bigint id PK
+  }
   job_card {
     bigint id PK
   }
@@ -177,6 +218,7 @@ erDiagram
     timestamptz created_at
     boolean accountant_direct_approve_cash
     boolean master_template
+    boolean spare_parts_enabled
   }
   platform_setting {
     varchar key PK
@@ -205,12 +247,16 @@ erDiagram
   job_card }o--|| branch : "branch_id"
   receive_document }o--|| branch : "branch_id"
   expense_document }o--|| branch : "branch_id"
+  inv_movement }o--|| branch : "branch_id"
   cash_document }o--|| branch : "branch_id"
   branch_cash_opening }o--|| branch : "branch_id"
   cash_day_close }o--|| branch : "branch_id"
   audit_event }o--o| branch : "branch_id"
   user_role_grant }o--|| branch : "branch_id"
   customer }o--o| branch : "created_branch_id"
+  inv_stock }o--|| branch : "branch_id"
+  inv_transfer }o--|| branch : "from_branch_id"
+  inv_transfer }o--|| branch : "to_branch_id"
 ```
 
 ## 3. Masters (Owner-editable lists)
@@ -728,5 +774,139 @@ erDiagram
     bigint id PK
   }
   audit_event }o--o| branch : "branch_id"
+```
+
+## 9. Other tables
+
+Tables not placed in a group above.
+
+Tables in this group: `inv_import`, `inv_movement`, `inv_part`, `inv_part_code_history`, `inv_role_permission`, `inv_stock`, `inv_transfer`, `inv_transfer_cost`, `inv_transfer_event`.
+
+```mermaid
+erDiagram
+  branch {
+    bigint id PK
+  }
+  inv_import {
+    bigint id PK
+    bigint org_id FK
+    varchar file_name
+    varchar mode
+    int rows_total
+    int rows_posted
+    int rows_rejected
+    bigint created_by FK
+    timestamptz created_at
+  }
+  inv_movement {
+    bigint id PK
+    bigint org_id FK
+    bigint branch_id FK
+    bigint part_id FK
+    varchar movement_type
+    int qty_change
+    int qty_after
+    varchar reference
+    varchar vehicle_no
+    varchar note
+    bigint import_id FK
+    bigint transfer_id FK
+    bigint created_by FK
+    varchar acting_role
+    timestamptz created_at
+  }
+  inv_part {
+    bigint id PK
+    bigint org_id FK
+    varchar part_code
+    varchar description
+    numeric unit_price
+    boolean active
+    timestamptz created_at
+  }
+  inv_part_code_history {
+    bigint id PK
+    bigint org_id FK
+    bigint part_id FK
+    varchar old_code
+    varchar new_code
+    varchar reason
+    bigint changed_by FK
+    timestamptz changed_at
+  }
+  inv_role_permission {
+    bigint id PK
+    bigint org_id FK
+    varchar role
+    varchar permission
+    boolean allowed
+    bigint updated_by FK
+    timestamptz updated_at
+  }
+  inv_stock {
+    bigint id PK
+    bigint org_id FK
+    bigint branch_id FK
+    bigint part_id FK
+    varchar bin
+    int quantity
+    timestamptz updated_at
+  }
+  inv_transfer {
+    bigint id PK
+    bigint org_id FK
+    bigint from_branch_id FK
+    bigint to_branch_id FK
+    bigint part_id FK
+    int qty_requested
+    int qty_sent
+    varchar status
+    varchar job_card_no
+    varchar note
+    varchar decline_reason
+    bigint requested_by FK
+    timestamptz requested_at
+    bigint sent_by FK
+    timestamptz sent_at
+    bigint received_by FK
+    timestamptz received_at
+    bigint closed_by FK
+    timestamptz closed_at
+  }
+  inv_transfer_cost {
+    bigint id PK
+    bigint org_id FK
+    bigint transfer_id FK
+    date cost_date
+    numeric amount
+    varchar carrier
+    varchar note
+    bigint created_by FK
+    timestamptz created_at
+    timestamptz voided_at
+    bigint voided_by FK
+    varchar void_reason
+  }
+  inv_transfer_event {
+    bigint id PK
+    bigint org_id FK
+    bigint transfer_id FK
+    varchar event_type
+    varchar detail
+    bigint created_by FK
+    timestamptz created_at
+  }
+  inv_movement }o--|| branch : "branch_id"
+  inv_movement }o--|| inv_part : "part_id"
+  inv_movement }o--o| inv_import : "import_id"
+  inv_movement }o--o| inv_transfer : "transfer_id"
+  inv_stock }o--|| branch : "branch_id"
+  inv_stock }o--|| inv_part : "part_id"
+  inv_transfer }o--|| branch : "from_branch_id"
+  inv_transfer }o--|| branch : "to_branch_id"
+  inv_transfer }o--|| inv_part : "part_id"
+  inv_part_code_history }o--|| inv_part : "part_id"
+  inv_transfer_cost }o--|| inv_transfer : "transfer_id"
+  inv_transfer_event }o--|| inv_transfer : "transfer_id"
 ```
 

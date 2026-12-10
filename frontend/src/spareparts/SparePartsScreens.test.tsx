@@ -23,7 +23,7 @@ vi.mock('./SpareAccessContext', () => ({
 vi.mock('../api/spareParts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/spareParts')>()),
   sparePartsApi: {
-    stock: vi.fn(), transfers: vi.fn(), previewImport: vi.fn(), confirmImport: vi.fn(), addPart: vi.fn(),
+    stock: vi.fn(), transfers: vi.fn(), useTransfer: vi.fn(), partHistory: vi.fn(), changePartCode: vi.fn(), previewImport: vi.fn(), confirmImport: vi.fn(), addPart: vi.fn(),
     sendTransfer: vi.fn(), receiveTransfer: vi.fn(), declineTransfer: vi.fn(), cancelTransfer: vi.fn(), createTransfer: vi.fn(),
     permissions: vi.fn(), updatePermissions: vi.fn(), movements: vi.fn(), downloadStock: vi.fn(),
   },
@@ -42,11 +42,11 @@ function accessFor(over: Partial<SpareAccess>): SpareAccess {
 
 const fender: StockRow = {
   partId: 1, partCode: 'IA309072', description: 'Fender Assy RH 1114 Sleepar', unitPrice: 3885,
-  cells: [{ branchId: 10, quantity: 3, bin: 'CORNER WALL' }], totalQuantity: 3, inTransit: 1, totalValue: 11655,
+  cells: [{ branchId: 10, quantity: 3, bin: 'CORNER WALL' }], totalQuantity: 3, inTransit: 1, totalValue: 11655, earlierCodes: [],
 }
 const washer: StockRow = {
   partId: 2, partCode: 'MF450155', description: 'PLAIN WASHER', unitPrice: 25,
-  cells: [{ branchId: 12, quantity: 6, bin: 'DRAW-2' }], totalQuantity: 6, inTransit: 0, totalValue: 150,
+  cells: [{ branchId: 12, quantity: 6, bin: 'DRAW-2' }], totalQuantity: 6, inTransit: 0, totalValue: 150, earlierCodes: [],
 }
 
 function renderPage(ui: React.ReactElement) {
@@ -111,6 +111,42 @@ describe('Stock screen', () => {
   })
 })
 
+describe('Part ID changes on the Stock screen', () => {
+  it('shows the earlier IDs under the part, and Change ID only to a role the Owner allowed', async () => {
+    const renumbered: StockRow = { ...fender, partCode: 'EIC3', earlierCodes: ['EIC2'] }
+    vi.mocked(sparePartsApi.stock).mockResolvedValue({ data: { rows: [renumbered], truncated: false } } as never)
+
+    state.access = accessFor({ permissions: ['BILL_PART', 'CHANGE_PART_ID'] })
+    const { unmount } = renderPage(<StockPage />)
+    expect(await screen.findByText('earlier: EIC2')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Change ID' })).toBeInTheDocument()
+    unmount()
+
+    state.access = accessFor({})
+    renderPage(<StockPage />)
+    await screen.findByText('earlier: EIC2')
+    expect(screen.queryByRole('button', { name: 'Change ID' })).not.toBeInTheDocument()
+  })
+
+  it('sends the new ID with the reason, and says the old ID still finds the part', async () => {
+    vi.mocked(sparePartsApi.stock).mockResolvedValue({ data: { rows: [{ ...fender, partCode: 'EIC2' }], truncated: false } } as never)
+    vi.mocked(sparePartsApi.partHistory).mockResolvedValue({ data: [] } as never)
+    vi.mocked(sparePartsApi.changePartCode).mockResolvedValue({ data: { partId: 1, oldCode: 'EIC2', newCode: 'EIC3' } } as never)
+    const user = userEvent.setup()
+    state.access = accessFor({ permissions: ['CHANGE_PART_ID'] })
+    renderPage(<StockPage />)
+
+    await user.click(await screen.findByRole('button', { name: 'Change ID' }))
+    await user.type(screen.getByLabelText('New part ID'), 'EIC3')
+    await user.type(screen.getByLabelText(/^Reason/), 'Eicher re-numbered it')
+    const dialog = screen.getByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Change ID' }))
+
+    expect(sparePartsApi.changePartCode).toHaveBeenCalledWith(1, { newCode: 'EIC3', reason: 'Eicher re-numbered it' })
+    expect(await screen.findByText(/Searching for EIC2 still finds this part/)).toBeInTheDocument()
+  })
+})
+
 describe('Upload screen', () => {
   const preview: ImportPreview = {
     fileName: 'Spare parts.xlsx', mode: 'ADD', total: 2, ok: 1, errors: 1, newParts: 1,
@@ -171,6 +207,7 @@ describe('Requests screen', () => {
     partId: 1, partCode: 'IA309072', description: 'Fender Assy RH', qtyRequested: 1, qtySent: null, jobCardNo: '4010614834', note: null,
     declineReason: null, requestedByName: 'Ajay', requestedAt: '2026-11-10T08:00:00Z', sentByName: null, sentAt: null,
     receivedByName: null, receivedAt: null, canSend: false, canReceive: false, canDecline: false, canCancel: false,
+    partEarlierCodes: [], transportTotal: 0, qtyUsed: 0, canEdit: false, canEditAll: false, canUse: false, canAddCost: false,
   }
 
   it('shows only the buttons the server said this person may use', async () => {
@@ -189,7 +226,62 @@ describe('Requests screen', () => {
     expect(within(second).getByText('On the road')).toBeInTheDocument()
 
     const third = screen.getByText('SP-14').closest('article')!
-    expect(within(third).queryByRole('button')).not.toBeInTheDocument()
+    // a finished request offers nothing to do — only the read-only details
+    expect(within(third).getAllByRole('button').map((b) => b.textContent)).toEqual(['Details & transport cost'])
+  })
+
+  it('shows Edit and Use on job card only where the server allowed them, and the transport cost total', async () => {
+    vi.mocked(sparePartsApi.transfers).mockResolvedValue({
+      data: [
+        { ...base, canEdit: true, canEditAll: true },
+        { ...base, id: 13, requestNo: 'SP-13', status: 'RECEIVED', qtySent: 2, qtyUsed: 1, canUse: true, transportTotal: 350.5 },
+        { ...base, id: 14, requestNo: 'SP-14', status: 'RECEIVED', qtySent: 1, qtyUsed: 1 },
+      ],
+    } as never)
+    renderPage(<RequestsPage />)
+
+    const first = (await screen.findByText('SP-12')).closest('article')!
+    expect(within(first).getByRole('button', { name: 'Edit' })).toBeInTheDocument()
+    expect(within(first).queryByRole('button', { name: 'Use on job card' })).not.toBeInTheDocument()
+
+    const second = screen.getByText('SP-13').closest('article')!
+    expect(within(second).getByRole('button', { name: 'Use on job card' })).toBeInTheDocument()
+    expect(within(second).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
+    expect(within(second).getByText(/Used 1 of 2 received/)).toBeInTheDocument()
+    expect(within(second).getByText(/Transport cost/)).toBeInTheDocument()
+
+    const third = screen.getByText('SP-14').closest('article')!
+    expect(within(third).queryByRole('button', { name: 'Use on job card' })).not.toBeInTheDocument()
+  })
+
+  it('uses the received part from the request itself, defaulting the job card to the request’s', async () => {
+    vi.mocked(sparePartsApi.transfers).mockResolvedValue({
+      data: [{ ...base, status: 'RECEIVED', qtySent: 2, qtyUsed: 0, canUse: true }],
+    } as never)
+    vi.mocked(sparePartsApi.useTransfer).mockResolvedValue({ data: {} } as never)
+    const user = userEvent.setup()
+    renderPage(<RequestsPage />)
+
+    await user.click(await screen.findByRole('button', { name: 'Use on job card' }))
+    expect(screen.getByLabelText(/^Job card number/)).toHaveValue('4010614834')
+    await user.clear(screen.getByLabelText('Quantity'))
+    await user.type(screen.getByLabelText('Quantity'), '2')
+    await user.click(screen.getByRole('button', { name: 'Use this spare' }))
+
+    expect(sparePartsApi.useTransfer).toHaveBeenCalledWith(12, { quantity: 2, jobCardNo: '4010614834', vehicleNo: undefined, note: undefined })
+  })
+
+  it('finds a request by an earlier ID of its part', async () => {
+    vi.mocked(sparePartsApi.transfers).mockResolvedValue({
+      data: [{ ...base, partCode: 'EIC3', partEarlierCodes: ['EIC2'] }, { ...base, id: 13, requestNo: 'SP-13', partCode: 'XYZ9' }],
+    } as never)
+    const user = userEvent.setup()
+    renderPage(<RequestsPage />)
+
+    await screen.findByText('SP-12')
+    await user.type(screen.getByLabelText('Search requests'), 'eic2')
+    expect(screen.getByText('SP-12')).toBeInTheDocument()
+    expect(screen.queryByText('SP-13')).not.toBeInTheDocument()
   })
 
   it('marks a part received with one click and reloads', async () => {

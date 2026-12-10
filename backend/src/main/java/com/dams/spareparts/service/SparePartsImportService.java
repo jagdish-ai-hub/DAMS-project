@@ -62,13 +62,16 @@ public class SparePartsImportService {
     private final InvStockRepository stockRepo;
     private final InvImportRepository importRepo;
     private final StockLedgerService ledger;
+    private final PartCodes partCodes;
 
     public SparePartsImportService(SparePartsAccess access,
                                    BranchRepository branchRepo,
                                    InvPartRepository partRepo,
                                    InvStockRepository stockRepo,
                                    InvImportRepository importRepo,
-                                   StockLedgerService ledger) {
+                                   StockLedgerService ledger,
+                                   PartCodes partCodes) {
+        this.partCodes = partCodes;
         this.access = access;
         this.branchRepo = branchRepo;
         this.partRepo = partRepo;
@@ -268,8 +271,7 @@ public class SparePartsImportService {
         Set<String> codes = rows.stream().map(r -> SparePartsText.normalizePartCode(r.partCode()))
             .filter(c -> !c.isEmpty()).collect(Collectors.toCollection(LinkedHashSet::new));
         Map<String, InvPart> parts = codes.isEmpty() ? new HashMap<>()
-            : partRepo.findByOrgIdAndPartCodeIn(orgId, codes).stream()
-                .collect(Collectors.toMap(InvPart::getPartCode, p -> p, (a, b) -> a, HashMap::new));
+            : new HashMap<>(partCodes.resolve(orgId, codes));
         Map<String, Integer> quantities = currentQuantities(orgId, parts.values());
 
         Map<String, Integer> firstRowOfKey = new HashMap<>();
@@ -327,7 +329,8 @@ public class SparePartsImportService {
             error = "Storage bin is longer than 60 characters";
         }
         if (error == null) {
-            String key = branch.getId() + "|" + partCode;
+            // An earlier ID and the current ID of one part are the same line: key on the part when it exists.
+            String key = branch.getId() + "|" + (existing != null ? "#" + existing.getId() : partCode);
             Integer firstRow = firstRowOfKey.putIfAbsent(key, rowNumber);
             if (firstRow != null) {
                 error = "Same branch and part as row " + firstRow + "; list each part once per branch";
@@ -380,7 +383,7 @@ public class SparePartsImportService {
         rows.forEach(r -> codes.add(SparePartsText.normalizePartCode(r.partCode())));
         Map<String, InvPart> out = new HashMap<>();
         if (!codes.isEmpty()) {
-            partRepo.findByOrgIdAndPartCodeIn(orgId, codes).forEach(p -> out.put(p.getPartCode(), p));
+            out.putAll(partCodes.resolve(orgId, codes));
         }
         return out;
     }

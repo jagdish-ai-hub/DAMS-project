@@ -13,7 +13,9 @@ public enum SparePermission {
     SEND_RECEIVE("Mark a request Sent / Received / Declined", true, true),
     UPLOAD_ADD("Upload an Excel file or add a part", false, true),
     CORRECT_QTY("Correct a quantity", false, true),
-    EXPORT("Export stock to Excel", false, true);
+    EXPORT("Export stock to Excel", false, true),
+    /** A special operation (rev 100): re-number a part when the manufacturer gives it a new ID. */
+    CHANGE_PART_ID("Change a part's ID (special)", false, true);
 
     private final String label;
     private final boolean storeKeeperDefault;
