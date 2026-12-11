@@ -7,6 +7,17 @@
 
 ## Revision log
 
+- **rev 101 (2026-12-11)** — **Extract invoice: new formats and the errors the first formats showed.** Owner uploaded seven real
+  PDFs that "show many errors". (1) **AMC Claim-Invoice** (`AMC_CLAIM`) is read with the warranty-claim reader — it was being
+  mistaken for an empty tax invoice. The claim reader now also reads the **Lube** table (heading-less continuation pages for
+  Parts, Labour and Lube; amounts printed in brackets are negative; numbers wrapped inside narrow cells are rejoined).
+  (2) **Counter-sale spares invoice** (`SPARES_COUNTER`): one parts table, "Spare Parts Total / Part Taxable Amount / GST @ r % /
+  Sub Total / Gross Total / Round Off / Total Invoice Amount", HSN summary; checked line by line and against every printed total.
+  (3) **Fixes:** a labour line with "Ded. in Amt" (e.g. Deputation charge) is checked as man-hr x rate + deduction; man-hours are
+  printed to 2 decimals so the product is allowed half a hundredth of an hour; the labour code column no longer swallows the first
+  word of the description; a tax-invoice **labour table with a KFC column** reads 7 amounts per row; an amount the PDF itself cut
+  short (`660,152.5`) is completed from rate x qty - discount only when what is printed is the start of it, and the check list
+  says so. The 22-page invoice now reconciles 892/892. Fixtures (sanitised) and tests: `InvoiceExtractorNewFormatsTest`.
 - **rev 100 (2026-12-10)** — **Spare Parts: request tracking, edit, transport cost, use-from-request, changeable part IDs.**
   Owner request. (1) A request's `SP-<id>` is its tracking ID and carries **transport cost lines** (cost only; raising a DAMS
   expense is deferred — "Option B later, after the module is finalised"). (2) **Edit a request:** requesting branch changes

@@ -8,7 +8,7 @@ import HelpButton from '../help/HelpButton'
 
 /**
  * Extract invoice — a TEST tool (AGENT.md "Extract invoice", rev 98). The Finance Manager uploads an Eicher dealer PDF
- * (customer tax invoice or warranty claim), the server reads it, and this page shows what was found: header, Spares,
+ * (customer tax invoice, warranty / AMC claim or counter-sale spares invoice), the server reads it, and this page shows what was found: header, Spares,
  * Lube and Labour tables, free-under-warranty items, printed totals — and whether every figure reconciles with the
  * totals the document prints. Nothing is saved; a CSV can be downloaded. Where it feeds into DAMS is decided later.
  */
@@ -94,7 +94,7 @@ export default function InvoiceExtractPage() {
             Extract invoice <Badge tone="amber">Test tool</Badge>
           </h1>
           <div style={{ fontSize: '0.85rem', color: 'var(--muted)', maxWidth: 760 }}>
-            Upload an Eicher dealer <strong>tax invoice</strong> or <strong>warranty claim</strong> PDF. It is read here and shown below —
+            Upload an Eicher dealer <strong>tax invoice</strong>, <strong>warranty / AMC claim</strong> or <strong>counter-sale spares invoice</strong> PDF. It is read here and shown below —
             <strong> nothing is saved</strong> in DAMS.
           </div>
         </div>

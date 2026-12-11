@@ -37,8 +37,11 @@ accountants, plus the owner's live window into branch operations.
   one transaction. See plan.md rev 49.
   **Extract invoice — a test tool (rev 98).** The Finance Manager's
   dashboard has an **Extract invoice (test)** button. They upload an Eicher
-  dealer PDF — a customer **Tax Invoice** (CGST+SGST or IGST layout) or a
-  **Warranty Claim-Invoice** — and the screen shows what was read: the header
+  dealer PDF — a customer **Tax Invoice** (CGST+SGST or IGST layout), a
+  **Warranty Claim-Invoice**, an **AMC Claim-Invoice** (same layout as the
+  warranty claim, with a Lube table) or a **counter-sale spares invoice**
+  (parts sold without a job card; the receiver PO number is the vehicle
+  number; rev 101) — and the screen shows what was read: the header
   (invoice / claim no., job card no., vehicle, chassis, customer, GST), the
   **Spares, Lube and Labour** tables, items replaced free under warranty, the
   printed totals and HSN summary, and a **Download CSV**. It is read on the

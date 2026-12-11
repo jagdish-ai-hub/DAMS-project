@@ -115,6 +115,19 @@ describe('buildInvoiceCsv', () => {
     expect(lines[4]).toContain('FREE SERVICE -1')
   })
 
+  it('takes the vehicle of a counter-sale spares invoice from the receiver PO number', () => {
+    const sale: InvoiceExtract = {
+      ...base, documentType: 'SPARES_COUNTER', documentLabel: 'Counter-sale spares invoice (IGST)',
+      header: [{ label: 'Invoice No.', value: '7730072604980' }, { label: 'Vehicle No. (Receiver PO No)', value: 'TG00AA0001' }],
+      lube: [], labour: [], freeItems: [],
+      spares: [{ code: 'IM300858L', description: 'EICHER Mile MAX DEF 1/20 L/(S1)', qty: 20, taxable: 1322 }],
+    }
+    const row = buildInvoiceCsv(sale).replace('\uFEFF', '').trim().split('\r\n')[1]
+
+    expect(row).toContain('7730072604980,,TG00AA0001,Spares')
+    expect(row).toContain('IM300858L')
+  })
+
   it('labels the claim number and vehicle of a warranty claim', () => {
     const claim: InvoiceExtract = {
       ...base, documentType: 'WARRANTY_CLAIM', documentLabel: 'Warranty claim invoice',

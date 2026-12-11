@@ -27,7 +27,7 @@ export interface ExtractItem {
 
 export interface InvoiceExtract {
   fileName: string
-  documentType: 'TAX_INVOICE' | 'WARRANTY_CLAIM'
+  documentType: 'TAX_INVOICE' | 'WARRANTY_CLAIM' | 'AMC_CLAIM' | 'SPARES_COUNTER'
   documentLabel: string
   header: { label: string; value: string }[]
   spares: ExtractItem[]
