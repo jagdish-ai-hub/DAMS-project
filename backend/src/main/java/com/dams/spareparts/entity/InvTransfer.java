@@ -25,7 +25,7 @@ public class InvTransfer {
     private Long orgId;
 
     /** The branch that holds the part and would send it. */
-    @Column(name = "from_branch_id", nullable = false, updatable = false)
+    @Column(name = "from_branch_id", nullable = false)
     private Long fromBranchId;
 
     /** The branch that asked for the part. */
@@ -35,7 +35,7 @@ public class InvTransfer {
     @Column(name = "part_id", nullable = false, updatable = false)
     private Long partId;
 
-    @Column(name = "qty_requested", nullable = false, updatable = false)
+    @Column(name = "qty_requested", nullable = false)
     private int qtyRequested;
 
     @Column(name = "qty_sent")

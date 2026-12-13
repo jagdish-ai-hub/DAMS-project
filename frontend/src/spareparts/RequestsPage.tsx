@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { apiMessage, sparePartsApi, type TransferRow, type TransferStatus } from '../api/spareParts'
-import { ErrorBanner, Field, Modal, SkeletonRows, Spinner, card, fmtDateTime, ghostBtn, inputStyle, primaryBtn } from '../shell/ui'
+import { ErrorBanner, Field, Modal, SkeletonRows, Spinner, card, fmtDateTime, ghostBtn, inputStyle, inr, primaryBtn } from '../shell/ui'
 import RequestForm from './RequestForm'
+import { EditRequestModal, RequestDetailModal, UseRequestModal } from './RequestDialogs'
 import { useSpareAccess } from './SpareAccessContext'
 import { FlashBanner, Hint, TransferBadge, mono, useFlash } from './spareUi'
 
@@ -16,6 +17,7 @@ const FILTERS: { key: Filter; label: string; match: (s: TransferStatus) => boole
 ]
 
 type Action = { kind: 'send' | 'decline' | 'cancel'; row: TransferRow }
+type Dialog = { kind: 'edit' | 'use'; row: TransferRow } | { kind: 'detail'; id: number }
 
 /**
  * Branch-to-branch requests. Asking changes no stock. The supplying branch marks the part Sent (its stock goes down and the part
@@ -30,6 +32,8 @@ export default function RequestsPage() {
   const [error, setError] = useState('')
   const [action, setAction] = useState<Action | null>(null)
   const [newOpen, setNewOpen] = useState(false)
+  const [dialog, setDialog] = useState<Dialog | null>(null)
+  const [search, setSearch] = useState('')
   const [busyId, setBusyId] = useState<number | null>(null)
   const flash = useFlash()
 
@@ -53,7 +57,11 @@ export default function RequestsPage() {
     return out
   }, [rows])
 
-  const shown = (rows ?? []).filter((r) => FILTERS.find((f) => f.key === filter)!.match(r.status))
+  const needle = search.trim().toLowerCase()
+  const matchesSearch = (r: TransferRow) => needle === '' || [
+    r.requestNo, r.partCode, r.description, r.fromBranchCode, r.toBranchCode, r.jobCardNo ?? '', ...r.partEarlierCodes,
+  ].some((v) => v.toLowerCase().includes(needle))
+  const shown = (rows ?? []).filter((r) => FILTERS.find((f) => f.key === filter)!.match(r.status)).filter(matchesSearch)
 
   async function receive(r: TransferRow) {
     setBusyId(r.id)
@@ -72,6 +80,7 @@ export default function RequestsPage() {
   function acted(message: string) {
     setAction(null)
     setNewOpen(false)
+    setDialog(null)
     flash.show(message)
     load()
   }
@@ -99,6 +108,9 @@ export default function RequestsPage() {
             </button>
           )
         })}
+        <input value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search requests"
+          placeholder="Search request no, part ID (any), branch, job card"
+          style={{ ...inputStyle, flex: '1 1 220px', minHeight: 38, maxWidth: 360 }} />
         {can('RAISE_REQUEST') && myBranches.length > 0 && (
           <button type="button" onClick={() => setNewOpen(true)} style={{ ...primaryBtn(), minHeight: 38, marginLeft: 'auto' }}>+ New request</button>
         )}
@@ -119,7 +131,10 @@ export default function RequestsPage() {
               onSend={() => setAction({ kind: 'send', row: r })}
               onReceive={() => receive(r)}
               onDecline={() => setAction({ kind: 'decline', row: r })}
-              onCancel={() => setAction({ kind: 'cancel', row: r })} />
+              onCancel={() => setAction({ kind: 'cancel', row: r })}
+              onEdit={() => setDialog({ kind: 'edit', row: r })}
+              onUse={() => setDialog({ kind: 'use', row: r })}
+              onDetail={() => setDialog({ kind: 'detail', id: r.id })} />
           ))}
         </div>
       )}
@@ -130,11 +145,17 @@ export default function RequestsPage() {
         </Modal>
       )}
       {action && <ActionModal action={action} onClose={() => setAction(null)} onDone={acted} />}
+      {dialog?.kind === 'edit' && <EditRequestModal row={dialog.row} branches={access.branches} onClose={() => setDialog(null)} onDone={acted} />}
+      {dialog?.kind === 'use' && <UseRequestModal row={dialog.row} onClose={() => setDialog(null)} onDone={acted} />}
+      {dialog?.kind === 'detail' && <RequestDetailModal id={dialog.id} onClose={() => setDialog(null)} onChanged={load} />}
     </div>
   )
 }
 
-function RequestCard(props: { r: TransferRow; busy: boolean; onSend: () => void; onReceive: () => void; onDecline: () => void; onCancel: () => void }) {
+function RequestCard(props: {
+  r: TransferRow; busy: boolean; onSend: () => void; onReceive: () => void; onDecline: () => void; onCancel: () => void
+  onEdit: () => void; onUse: () => void; onDetail: () => void
+}) {
   const { r } = props
   return (
     <article style={{ ...card, padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -147,6 +168,9 @@ function RequestCard(props: { r: TransferRow; busy: boolean; onSend: () => void;
       <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
         <div style={{ flex: '1 1 240px', minWidth: 0 }}>
           <div style={{ ...mono, fontWeight: 700, color: 'var(--navy)' }}>{r.partCode}</div>
+          {r.partEarlierCodes.length > 0 && (
+            <div style={{ ...mono, fontSize: '0.68rem', color: 'var(--muted)' }}>earlier: {r.partEarlierCodes.join(', ')}</div>
+          )}
           <div style={{ fontSize: '0.82rem', color: 'var(--ink)' }}>{r.description}</div>
         </div>
         {/* who sends to whom: the arrow is the whole story of the request */}
@@ -168,11 +192,16 @@ function RequestCard(props: { r: TransferRow; busy: boolean; onSend: () => void;
         {r.sentAt && <span>Sent by {r.sentByName} · {fmtDateTime(r.sentAt)}</span>}
         {r.receivedAt && <span>Received by {r.receivedByName} · {fmtDateTime(r.receivedAt)}</span>}
         {r.note && <span>Note: {r.note}</span>}
+        {r.status === 'RECEIVED' && r.qtySent != null && <span>Used {r.qtyUsed} of {r.qtySent} received</span>}
+        {r.transportTotal > 0 && <span>Transport cost: <strong style={{ color: 'var(--ink)' }}>{inr(r.transportTotal)}</strong></span>}
         {r.declineReason && <span style={{ color: 'var(--red)' }}>{r.status === 'DECLINED' ? 'Declined' : 'Cancelled'}: {r.declineReason}</span>}
       </div>
 
-      {(r.canSend || r.canReceive || r.canDecline || r.canCancel) && (
+      {(
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          <button type="button" style={{ ...ghostBtn, minHeight: 38 }} onClick={props.onDetail}>Details &amp; transport cost</button>
+          {r.canEdit && <button type="button" style={{ ...ghostBtn, minHeight: 38 }} onClick={props.onEdit}>Edit</button>}
+          {r.canUse && <button type="button" style={{ ...primaryBtn(), minHeight: 38 }} onClick={props.onUse}>Use on job card</button>}
           {r.canDecline && <button type="button" style={{ ...ghostBtn, minHeight: 38 }} onClick={props.onDecline}>Decline</button>}
           {r.canCancel && <button type="button" style={{ ...ghostBtn, minHeight: 38 }} onClick={props.onCancel}>Cancel request</button>}
           {r.canSend && <button type="button" style={{ ...primaryBtn(), minHeight: 38 }} onClick={props.onSend}>Mark as sent</button>}

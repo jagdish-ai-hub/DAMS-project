@@ -27,3 +27,9 @@ Use this when a part from your godown goes onto a customer's job.
 - **"Your role is not allowed to use spares"** — ask your Owner to allow it in **Masters → Spare Parts**.
 
 Billed the wrong part? Do not delete it. Ask your Inventory Manager to **Correct** the quantity with a reason; both numbers stay in the History.
+
+## When a part's ID has changed
+
+Eicher sometimes gives the same part a new ID (for example **EIC2** in 2024 and **EIC3** in 2026), while an older vehicle still comes in with the old part. Search for **either** ID — the part appears with its current ID and a line **earlier: EIC2** under it, with the same stock.
+
+If you are allowed (the Owner switches this on in **Masters → Spare Parts**), click **Change ID** on the part's row, type the new ID and the reason. The stock and history stay with the part, and the old ID keeps working in search, Excel uploads and when adding a part by hand.

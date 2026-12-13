@@ -91,9 +91,9 @@ class SparePartsImportFlowTest {
         SparePartsAccess access = new SparePartsAccess(orgRepo, userRepo, branchAccessRepo, branchRepo,
             new SparePartsPermissionService(permissionRepo, mock(AuditService.class)));
         StockLedgerService ledger = new StockLedgerService(fake.stockRepo, fake.movementRepo);
-        importService = new SparePartsImportService(access, branchRepo, fake.partRepo, fake.stockRepo, fake.importRepo, ledger);
+        importService = new SparePartsImportService(access, branchRepo, fake.partRepo, fake.stockRepo, fake.importRepo, ledger, fake.partCodes);
         stockService = new SparePartsStockService(access, branchRepo, userRepo, fake.partRepo, fake.stockRepo,
-            fake.movementRepo, fake.transferRepo, mock(InvJobCardLookupRepository.class), ledger);
+            fake.movementRepo, fake.transferRepo, mock(InvJobCardLookupRepository.class), ledger, fake.partCodes);
         TenantContext.setOrgId(ORG);
     }
 

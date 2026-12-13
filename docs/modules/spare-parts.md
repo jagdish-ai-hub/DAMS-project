@@ -33,6 +33,7 @@ Permission grid (defaults — a missing row means the default):
 | `UPLOAD_ADD` upload Excel / add a part | no | yes |
 | `CORRECT_QTY` correct a quantity | no | yes |
 | `EXPORT` export to Excel | no | yes |
+| `CHANGE_PART_ID` change a part's ID (special; rev 100) | no | yes |
 
 Fixed (not in the grid): searching all branches (both roles), assigning the roles
 (Owner), the Owner dashboard (Owner).
@@ -47,6 +48,9 @@ Fixed (not in the grid): searching all branches (both roles), assigning the role
 | `inv_import` | One row per confirmed upload: file name, mode (ADD / SET), row counts, user. |
 | `inv_transfer` | A branch request: requesting branch, supplying branch, part, quantities, status, who/when for each step. |
 | `inv_role_permission` | The Owner-edited permission grid, per org + role. |
+| `inv_part_code_history` | (rev 100) Append-only: every earlier ID of a part (`old_code`, `new_code`, reason, who, when). Search and uploads match these too. |
+| `inv_transfer_cost` | (rev 100) Transport cost lines of a request: date, amount, carrier, note; voided (never deleted) with a reason. |
+| `inv_transfer_event` | (rev 100) Append-only history of a request: CREATED, EDITED (what changed), COST_ADDED, COST_VOIDED, USED, plus the status steps. |
 
 Movement types: `UPLOAD_ADD`, `UPLOAD_SET`, `MANUAL_ADD`, `CORRECTION`, `BILLED`,
 `TRANSFER_OUT`, `TRANSFER_IN`.
@@ -77,6 +81,33 @@ Movement types: `UPLOAD_ADD`, `UPLOAD_SET`, `MANUAL_ADD`, `CORRECTION`, `BILLED`
 - **Role grid is checked on the server** for every action, from the database each time.
 - A branch with no stock row for a part simply has quantity 0 there.
 
+## Requests: tracking ID, edit, transport cost, use (rev 100)
+
+- **Tracking ID:** `SP-<id>`, shown on every request, in the ledger reference and in search.
+- **Edit:** while **REQUESTED** the requesting branch (RAISE_REQUEST at its branch) may change the quantity (the
+  supplier must hold it), the supplying branch, the job card number and the note — never the part (cancel and raise
+  a new one). The supplying branch may change the note. After **SENT**, either branch may change only the note.
+  RECEIVED / DECLINED / CANCELLED are read-only. Each edit writes an `EDITED` event with old → new.
+- **Transport cost:** either branch (acting at it) adds cost lines while the request is REQUESTED, SENT or RECEIVED;
+  a wrong line is **voided with a reason**, not deleted. The request shows the total of un-voided lines. It is
+  information only: no expense document, no cash-drawer effect (Option B — also raising a DAMS expense — is deferred
+  until the module is finalised).
+- **Use from the request:** once RECEIVED, the requesting branch with BILL_PART may press **Use on job card** on the
+  same request: job card number (prefilled from the request), quantity ≤ received − already used and ≤ what the branch
+  holds. Same checks as a normal bill (claim job card refused). It posts a `BILLED` row with `transfer_id` set;
+  *used so far* is the sum of those rows. A request can be used in several steps until all received units are used.
+
+## Part IDs that change (rev 100)
+
+A part can be re-numbered by the manufacturer. **Change part ID** (permission `CHANGE_PART_ID`, reason required,
+not branch-bound since the part master is org-wide) sets the part's current `part_code` to the new code and writes
+one `inv_part_code_history` row. Rules: the new code must not be the current code or any code (current or earlier)
+of a *different* part; reusing an earlier code of the *same* part is allowed. Stock rows, the ledger and open
+requests follow the part automatically (they reference the part id, not the code). Search (stock, ledger, requests),
+Excel upload and manual add resolve **any** earlier code to the current part, and the part shows
+"Now EIC3 · earlier EIC2". The Owner enables the permission per role in Masters > Spare Parts (default: Inventory
+Manager yes, Store Keeper no).
+
 ## API (all under `/api/v1/spare-parts`, 403 when the module is off)
 
 `GET /access` (any signed-in user — says whether the module is on and what the caller may
@@ -86,7 +117,9 @@ mode + rows) · `POST /parts` (add one part + opening quantity) ·
 `POST /stock/correct` · `POST /bills` · `GET /movements?...` · `GET /transfers` ·
 `POST /transfers` · `POST /transfers/{id}/send|receive|decline|cancel` ·
 `GET /dashboard` (Owner, Inventory Manager) · `GET|PUT /permissions` (Owner) ·
-`GET /export/stock` (EXPORT permission). Super Admin: `PATCH /admin/organizations/{id}`
+`GET /export/stock` (EXPORT permission). **Rev 100:** `GET /transfers/{id}` (row + cost lines + history + uses) ·
+`PATCH /transfers/{id}` (edit) · `POST /transfers/{id}/costs` · `POST /transfers/{id}/costs/{costId}/void` ·
+`POST /transfers/{id}/use` · `POST /parts/{id}/change-code` · `GET /parts/{id}/history`. Super Admin: `PATCH /admin/organizations/{id}`
 now also accepts `sparePartsEnabled`.
 
 ## Still open (ask the client)

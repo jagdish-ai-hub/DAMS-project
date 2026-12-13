@@ -27,7 +27,7 @@ export interface ExtractItem {
 
 export interface InvoiceExtract {
   fileName: string
-  documentType: 'TAX_INVOICE' | 'WARRANTY_CLAIM'
+  documentType: 'TAX_INVOICE' | 'WARRANTY_CLAIM' | 'AMC_CLAIM' | 'SPARES_COUNTER'
   documentLabel: string
   header: { label: string; value: string }[]
   spares: ExtractItem[]
@@ -43,11 +43,56 @@ export interface InvoiceExtract {
   checksTotal: number
 }
 
+/** One row of the "Saved invoices" list (rev 102). */
+export interface SavedInvoiceRow {
+  id: number
+  documentType: InvoiceExtract['documentType']
+  documentLabel: string
+  fileName: string
+  docNo?: string
+  jobCardNo?: string
+  vehicleNo?: string
+  grandTotal?: number
+  checksPassed: number
+  checksTotal: number
+  /** True when what was saved differs from what was read from the PDF. */
+  edited: boolean
+  savedByName?: string
+  savedAt: string
+}
+
+/** `saved` is false when the same document number is already saved and the person has not confirmed yet. */
+export interface SaveInvoiceResult {
+  saved: boolean
+  id?: number
+  duplicates: SavedInvoiceRow[]
+}
+
+export interface SavedInvoiceDetail {
+  row: SavedInvoiceRow
+  invoice: InvoiceExtract
+  read: InvoiceExtract
+}
+
 export const invoiceExtractApi = {
   /** Read a PDF and return what was found. Saves nothing on the server. */
   extract(file: File) {
     const form = new FormData()
     form.append('file', file)
     return api.post<InvoiceExtract>('/api/v1/invoice-extract', form, { headers: { 'Content-Type': 'multipart/form-data' } })
+  },
+  /** Re-run the checks on an edited copy. Stores nothing. */
+  recheck(doc: InvoiceExtract) {
+    return api.post<InvoiceExtract>('/api/v1/invoice-extract/recheck', doc)
+  },
+  /** Save the document as a record. `read` is the document as first read, `invoice` what is to be saved (edited or not). */
+  save(read: InvoiceExtract, invoice: InvoiceExtract, confirmDuplicate: boolean) {
+    return api.post<SaveInvoiceResult>('/api/v1/invoice-extract/saved', { read, invoice, confirmDuplicate })
+  },
+  listSaved() {
+    return api.get<SavedInvoiceRow[]>('/api/v1/invoice-extract/saved')
+  },
+  getSaved(id: number) {
+    return api.get<SavedInvoiceDetail>(`/api/v1/invoice-extract/saved/${id}`)
   },
 }

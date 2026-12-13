@@ -7,6 +7,37 @@
 
 ## Revision log
 
+- **rev 102 (2026-12-13)** — **Extract invoice: Edit and Save.** Owner request: "give save button after extraction and an edit
+  button before saving". Decisions (owner-confirmed): Save **keeps a record** only (no job card / receipt / expense is touched);
+  Edit covers **everything on the screen**; failed checks and duplicate document numbers **warn, never block**. Migration **V53**
+  (add-only): `extracted_invoice` (document type/label, file name, doc no., job card, vehicle, grand total, checks passed/total,
+  `edited`, `read_json`, `saved_json`, saved by/at). New endpoints (Finance Manager only): `POST /invoice-extract/recheck`,
+  `POST /invoice-extract/saved` (returns `saved:false` + the earlier records until `confirmDuplicate`), `GET /invoice-extract/saved`,
+  `GET /invoice-extract/saved/{id}`. `InvoiceExtractor.recheck` runs the same checks on an edited document; the server never
+  trusts the browser's checks. Saved records are append-only; org purge deletes them first. Screen: Edit / Done editing / Discard
+  edits / Save (with "Save anyway" and "Save another copy" confirmations) and a Saved invoices list that opens a record read-only.
+  Button renamed "Extract invoice (beta)". Tests: `ExtractedInvoiceServiceTest`, security tests, page tests.
+- **rev 101 (2026-12-11)** — **Extract invoice: new formats and the errors the first formats showed.** Owner uploaded seven real
+  PDFs that "show many errors". (1) **AMC Claim-Invoice** (`AMC_CLAIM`) is read with the warranty-claim reader — it was being
+  mistaken for an empty tax invoice. The claim reader now also reads the **Lube** table (heading-less continuation pages for
+  Parts, Labour and Lube; amounts printed in brackets are negative; numbers wrapped inside narrow cells are rejoined).
+  (2) **Counter-sale spares invoice** (`SPARES_COUNTER`): one parts table, "Spare Parts Total / Part Taxable Amount / GST @ r % /
+  Sub Total / Gross Total / Round Off / Total Invoice Amount", HSN summary; checked line by line and against every printed total.
+  (3) **Fixes:** a labour line with "Ded. in Amt" (e.g. Deputation charge) is checked as man-hr x rate + deduction; man-hours are
+  printed to 2 decimals so the product is allowed half a hundredth of an hour; the labour code column no longer swallows the first
+  word of the description; a tax-invoice **labour table with a KFC column** reads 7 amounts per row; an amount the PDF itself cut
+  short (`660,152.5`) is completed from rate x qty - discount only when what is printed is the start of it, and the check list
+  says so. The 22-page invoice now reconciles 892/892. Fixtures (sanitised) and tests: `InvoiceExtractorNewFormatsTest`.
+- **rev 100 (2026-12-10)** — **Spare Parts: request tracking, edit, transport cost, use-from-request, changeable part IDs.**
+  Owner request. (1) A request's `SP-<id>` is its tracking ID and carries **transport cost lines** (cost only; raising a DAMS
+  expense is deferred — "Option B later, after the module is finalised"). (2) **Edit a request:** requesting branch changes
+  quantity / supplying branch / job card / note while REQUESTED, never the part; after Sent only the note; all edits kept in a
+  request history. (3) **Change part ID** as a special permissioned action with a reason, keeping every earlier ID so search,
+  uploads and manual add find the part by any ID (real case: EIC2 in 2024, EIC3 in 2026, old cars still arrive with the old
+  part). (4) **Use on job card from the received request** instead of a separate bill (BILLED ledger row linked to the request).
+  *Migration:* V52 (add-only) — `inv_part_code_history`, `inv_transfer_cost`, `inv_transfer_event`; no existing row changes.
+  *Docs:* AGENT.md, `docs/modules/spare-parts.md`, help pages for the Spare Parts roles.
+
 - **rev 99 (2026-11-20)** — **Database connections give up after 3 s and retry, instead of hanging 10–15 s.** Intermittent
   `Connect timed out` / `UnknownHostException` / "Connection is not available" errors (Nov 10–11) and failing GitHub SSH pulls
   (Nov 20) trace to packet loss on the VPS→Neon and VPS→GitHub routes in third-party carrier networks (provider's own first hops

@@ -39,8 +39,10 @@ public final class SparePartsDtos {
     public record StockCell(Long branchId, int quantity, String bin) {
     }
 
+    /** {@code earlierCodes}: IDs this part carried before (oldest first), searchable like the current one. */
     public record StockRow(Long partId, String partCode, String description, BigDecimal unitPrice,
-                           List<StockCell> cells, int totalQuantity, int inTransit, BigDecimal totalValue) {
+                           List<StockCell> cells, int totalQuantity, int inTransit, BigDecimal totalValue,
+                           List<String> earlierCodes) {
     }
 
     public record StockPage(List<StockRow> rows, boolean truncated) {
@@ -113,14 +115,61 @@ public final class SparePartsDtos {
     public record TransferReason(@NotBlank @Size(max = 500) String reason) {
     }
 
-    /** A request plus what the caller may do with it right now, so the screen never re-derives the rules. */
+    /**
+     * A request plus what the caller may do with it right now, so the screen never re-derives the rules.
+     * {@code transportTotal}: sum of un-voided cost lines. {@code qtyUsed}: units already used on job cards from this request.
+     */
     public record TransferRow(Long id, String requestNo, TransferStatus status,
                               Long fromBranchId, String fromBranchCode, Long toBranchId, String toBranchCode,
                               Long partId, String partCode, String description, int qtyRequested, Integer qtySent,
                               String jobCardNo, String note, String declineReason,
                               String requestedByName, Instant requestedAt, String sentByName, Instant sentAt,
                               String receivedByName, Instant receivedAt,
-                              boolean canSend, boolean canReceive, boolean canDecline, boolean canCancel) {
+                              boolean canSend, boolean canReceive, boolean canDecline, boolean canCancel,
+                              List<String> partEarlierCodes, BigDecimal transportTotal, int qtyUsed,
+                              boolean canEdit, boolean canEditAll, boolean canUse, boolean canAddCost) {
+    }
+
+    /**
+     * Edit a request. Quantity, supplying branch and job card change only while REQUESTED (by the requesting branch);
+     * the note until it is received. The part can never be edited. A null quantity / supplying branch means "unchanged";
+     * the job card and note are replaced as sent (blank clears them).
+     */
+    public record TransferEdit(@Positive Integer quantity, Long fromBranchId, @Size(max = 40) String jobCardNo,
+                               @Size(max = 500) String note) {
+    }
+
+    public record TransferCostCreate(@NotNull java.time.LocalDate costDate, @NotNull @Positive BigDecimal amount,
+                                     @Size(max = 120) String carrier, @Size(max = 500) String note) {
+    }
+
+    /** Use received units on a job card from the request. Blank job card = the one typed on the request. */
+    public record TransferUse(@NotNull @Positive Integer quantity, @Size(max = 40) String jobCardNo,
+                              @Size(max = 20) String vehicleNo, @Size(max = 500) String note) {
+    }
+
+    public record TransferCostRow(Long id, java.time.LocalDate costDate, BigDecimal amount, String carrier, String note,
+                                  String createdByName, Instant createdAt, boolean voided, String voidedByName,
+                                  Instant voidedAt, String voidReason) {
+    }
+
+    public record TransferEventRow(Long id, String type, String detail, String userName, Instant createdAt) {
+    }
+
+    /** One request with its cost lines, its history (newest first) and the job-card bills made from it. */
+    public record TransferDetail(TransferRow request, List<TransferCostRow> costs, List<TransferEventRow> events,
+                                 List<MovementRow> uses) {
+    }
+
+    // --- changing a part's ID ---
+
+    public record PartCodeChange(@NotBlank @Size(max = 40) String newCode, @NotBlank @Size(max = 500) String reason) {
+    }
+
+    public record PartCodeChangeResult(Long partId, String oldCode, String newCode) {
+    }
+
+    public record PartCodeHistoryRow(String oldCode, String newCode, String reason, String userName, Instant changedAt) {
     }
 
     // --- permission grid (Owner) ---

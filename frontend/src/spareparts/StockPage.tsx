@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { apiMessage, sparePartsApi, type StockPage as StockData, type StockRow } from '../api/spareParts'
 import { ErrorBanner, Field, Modal, SkeletonRows, card, ghostBtn, inputStyle, inr, primaryBtn, td, th, Spinner } from '../shell/ui'
 import BillForm from './BillForm'
+import ChangePartIdModal from './ChangePartIdModal'
 import RequestForm from './RequestForm'
 import { useSpareAccess } from './SpareAccessContext'
 import { FlashBanner, Hint, mono, useDebounced, useFlash } from './spareUi'
@@ -20,7 +21,7 @@ export default function StockPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const flash = useFlash()
-  const [modal, setModal] = useState<{ kind: 'bill' | 'ask' | 'correct'; row: StockRow } | null>(null)
+  const [modal, setModal] = useState<{ kind: 'bill' | 'ask' | 'correct' | 'changeId'; row: StockRow } | null>(null)
   const [exporting, setExporting] = useState(false)
 
   const branches = access.branches
@@ -80,7 +81,7 @@ export default function StockPage() {
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Search part ID or description"
+            placeholder="Search part ID (current or earlier) or description"
             aria-label="Search parts"
             style={{ ...inputStyle, flex: '1 1 240px', minHeight: 40 }}
           />
@@ -146,6 +147,11 @@ export default function StockPage() {
                     <tr key={r.partId}>
                       <td style={{ ...td, position: 'sticky', left: 0, background: 'var(--surface)', zIndex: 1 }}>
                         <div style={{ ...mono, fontWeight: 700, color: 'var(--navy)' }}>{r.partCode}</div>
+                        {r.earlierCodes.length > 0 && (
+                          <div title="Earlier IDs of this part: searching for any of them finds it" style={{ ...mono, fontSize: '0.68rem', color: 'var(--muted)' }}>
+                            earlier: {r.earlierCodes.join(', ')}
+                          </div>
+                        )}
                         <div style={{ fontSize: '0.78rem', color: 'var(--muted)', maxWidth: 260 }}>{r.description}</div>
                       </td>
                       {branches.map((b) => {
@@ -181,6 +187,9 @@ export default function StockPage() {
                           )}
                           {can('CORRECT_QTY') && myBranches.length > 0 && (
                             <button style={{ ...ghostBtn, minHeight: 34 }} onClick={() => setModal({ kind: 'correct', row: r })}>Correct</button>
+                          )}
+                          {can('CHANGE_PART_ID') && (
+                            <button style={{ ...ghostBtn, minHeight: 34 }} onClick={() => setModal({ kind: 'changeId', row: r })}>Change ID</button>
                           )}
                         </div>
                       </td>
@@ -218,6 +227,9 @@ export default function StockPage() {
         <Modal title="Ask another branch" subtitle={`${modal.row.partCode} · ${modal.row.description}`} onClose={() => setModal(null)} maxWidth={560}>
           <RequestForm myBranches={myBranches} allBranches={branches} initialPart={modal.row} onDone={done} onCancel={() => setModal(null)} />
         </Modal>
+      )}
+      {modal?.kind === 'changeId' && (
+        <ChangePartIdModal row={modal.row} onClose={() => setModal(null)} onDone={done} />
       )}
       {modal?.kind === 'correct' && (
         <CorrectModal row={modal.row} myBranches={myBranches} onClose={() => setModal(null)} onDone={done} />

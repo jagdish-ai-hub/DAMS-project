@@ -47,7 +47,7 @@ export function buildInvoiceCsv(r: InvoiceExtract): string {
     r.documentLabel,
     headerValue(r, 'Invoice No.', 'Claim No.'),
     headerValue(r, 'Job Card No. (Eicher)'),
-    headerValue(r, 'Vehicle Reg No.', 'Vehicle Regn No.'),
+    headerValue(r, 'Vehicle Reg No.', 'Vehicle Regn No.', 'Vehicle No. (Receiver PO No)'),
   ]
   const lines = [['File', 'Document', 'Invoice / claim no', 'Job card no', 'Vehicle', 'Section', ...COLUMNS.map((c) => c.label)].map(cell).join(',')]
   const sections: [string, ExtractItem[]][] = [['Spares', r.spares], ['Lube', r.lube], ['Labour', r.labour]]
