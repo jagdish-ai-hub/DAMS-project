@@ -7,6 +7,16 @@
 
 ## Revision log
 
+- **rev 102 (2026-12-13)** — **Extract invoice: Edit and Save.** Owner request: "give save button after extraction and an edit
+  button before saving". Decisions (owner-confirmed): Save **keeps a record** only (no job card / receipt / expense is touched);
+  Edit covers **everything on the screen**; failed checks and duplicate document numbers **warn, never block**. Migration **V53**
+  (add-only): `extracted_invoice` (document type/label, file name, doc no., job card, vehicle, grand total, checks passed/total,
+  `edited`, `read_json`, `saved_json`, saved by/at). New endpoints (Finance Manager only): `POST /invoice-extract/recheck`,
+  `POST /invoice-extract/saved` (returns `saved:false` + the earlier records until `confirmDuplicate`), `GET /invoice-extract/saved`,
+  `GET /invoice-extract/saved/{id}`. `InvoiceExtractor.recheck` runs the same checks on an edited document; the server never
+  trusts the browser's checks. Saved records are append-only; org purge deletes them first. Screen: Edit / Done editing / Discard
+  edits / Save (with "Save anyway" and "Save another copy" confirmations) and a Saved invoices list that opens a record read-only.
+  Button renamed "Extract invoice (beta)". Tests: `ExtractedInvoiceServiceTest`, security tests, page tests.
 - **rev 101 (2026-12-11)** — **Extract invoice: new formats and the errors the first formats showed.** Owner uploaded seven real
   PDFs that "show many errors". (1) **AMC Claim-Invoice** (`AMC_CLAIM`) is read with the warranty-claim reader — it was being
   mistaken for an empty tax invoice. The claim reader now also reads the **Lube** table (heading-less continuation pages for

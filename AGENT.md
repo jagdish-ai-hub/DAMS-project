@@ -35,8 +35,8 @@ accountants, plus the owner's live window into branch operations.
   VERIFIED, the FM sees only Query and Close Claim; Close Claim approves
   every VERIFIED receive document on the job card and closes the claim in
   one transaction. See plan.md rev 49.
-  **Extract invoice — a test tool (rev 98).** The Finance Manager's
-  dashboard has an **Extract invoice (test)** button. They upload an Eicher
+  **Extract invoice — Beta (rev 98, rev 102).** The Finance Manager's
+  dashboard has an **Extract invoice (beta)** button. They upload an Eicher
   dealer PDF — a customer **Tax Invoice** (CGST+SGST or IGST layout), a
   **Warranty Claim-Invoice**, an **AMC Claim-Invoice** (same layout as the
   warranty claim, with a Lube table) or a **counter-sale spares invoice**
@@ -48,10 +48,21 @@ accountants, plus the owner's live window into branch operations.
   server with the PDF text and positions only (no OCR, no outside service),
   and **every document is checked against the totals printed on it** (line
   arithmetic, section totals, invoice total, HSN summary); a PDF that does not
-  add up says which check failed instead of being trusted. **It saves nothing**
-  — no job card, receipt or expense is created or changed, and the file is
-  deleted after reading. It exists to see how reliably the format reads before
-  deciding where it feeds into DAMS. Needs `poppler-utils` on the server.
+  add up says which check failed instead of being trusted. Reading saves
+  nothing and the PDF itself is never stored.
+  **Edit and Save (rev 102).** After reading, **Edit** makes every figure on
+  the screen editable (header, each line, free items, printed totals, HSN
+  rows; lines can be added or removed) and the checks re-run on the server as
+  the figures change. **Save** keeps the result as a record in
+  `extracted_invoice` (what was read, what was saved, whether it was edited,
+  how many checks passed, who and when). Failed checks and an already-saved
+  document number **warn and ask to confirm — they never block**. The checks
+  are always recomputed on the server at save time. Saved records are
+  append-only (to correct one, read again and save a new copy) and appear in a
+  **Saved invoices** list on the same page; they feed **nothing** — no job
+  card, receipt, expense or claim is created or changed. Where a saved
+  record feeds into DAMS is decided later. Needs `poppler-utils` on the
+  server.
 - **ACCOUNTANT** — one or more assigned branches within their org. Verifies
   submitted entries, can override amounts (provisional — still needs FM
   approval downstream) or the job card's invoice amount, queries or rejects

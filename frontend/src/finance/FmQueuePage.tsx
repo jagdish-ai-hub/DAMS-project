@@ -162,8 +162,8 @@ export default function FmQueuePage() {
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <button type="button" onClick={() => navigate('/app/invoice-extract')} style={{ ...ghostBtn, minHeight: 36, padding: '6px 12px' }}
-            title="Test tool: read an Eicher invoice or warranty-claim PDF and see its spares, lube and labour. Saves nothing.">
-            Extract invoice (test)
+            title="Beta: read an Eicher invoice or claim PDF, edit what was read wrongly, and save it as a record.">
+            Extract invoice (beta)
           </button>
           <SortModeControl value={sortMode} onChange={setSortMode} />
           <GlobalSearch />

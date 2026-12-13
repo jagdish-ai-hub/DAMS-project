@@ -6,7 +6,7 @@ import InvoiceExtractPage from './InvoiceExtractPage'
 import { buildInvoiceCsv } from './invoiceExtractCsv'
 import { invoiceExtractApi, type InvoiceExtract } from '../api/invoiceExtract'
 
-vi.mock('../api/invoiceExtract', () => ({ invoiceExtractApi: { extract: vi.fn() } }))
+vi.mock('../api/invoiceExtract', () => ({ invoiceExtractApi: { extract: vi.fn(), recheck: vi.fn(), save: vi.fn(), listSaved: vi.fn(), getSaved: vi.fn() } }))
 vi.mock('../help/HelpButton', () => ({ default: () => null }))
 
 const base: InvoiceExtract = {
@@ -42,12 +42,14 @@ describe('Extract invoice (test tool, rev 98)', () => {
     vi.clearAllMocks()
     window.HTMLElement.prototype.scrollIntoView = vi.fn()      // the error banner scrolls itself into view; jsdom has no such method
     vi.mocked(invoiceExtractApi.extract).mockResolvedValue({ data: base } as never)
+    vi.mocked(invoiceExtractApi.listSaved).mockResolvedValue({ data: [] } as never)
+    vi.mocked(invoiceExtractApi.recheck).mockImplementation((async (d: InvoiceExtract) => ({ data: d })) as never)
   })
 
   it('reads nothing until a PDF is chosen', () => {
     renderPage()
     expect(screen.getByRole('button', { name: 'Read the PDF' })).toBeDisabled()
-    expect(screen.getByText(/nothing is saved/i)).toBeInTheDocument()
+    expect(screen.getByText(/nothing is posted to a job card, receipt or expense/i)).toBeInTheDocument()
   })
 
   it('uploads the PDF and shows the details, the spares / lube / labour tables and a green verdict', async () => {
@@ -97,6 +99,139 @@ describe('Extract invoice (test tool, rev 98)', () => {
 
     expect(await screen.findByText('This is not a PDF file.')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Spares' })).not.toBeInTheDocument()
+  })
+})
+
+async function readIt(user: ReturnType<typeof userEvent.setup>) {
+  renderPage()
+  await user.upload(screen.getByLabelText('PDF file'), new File(['%PDF-1.4'], 'inv.pdf', { type: 'application/pdf' }))
+  await user.click(screen.getByRole('button', { name: 'Read the PDF' }))
+  await screen.findByText('Tax invoice (IGST)')
+}
+
+describe('Extract invoice — Edit and Save (rev 102)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    window.HTMLElement.prototype.scrollIntoView = vi.fn()
+    vi.mocked(invoiceExtractApi.extract).mockResolvedValue({ data: base } as never)
+    vi.mocked(invoiceExtractApi.listSaved).mockResolvedValue({ data: [] } as never)
+    vi.mocked(invoiceExtractApi.recheck).mockImplementation((async (d: InvoiceExtract) => ({ data: d })) as never)
+    vi.mocked(invoiceExtractApi.save).mockResolvedValue({ data: { saved: true, id: 31, duplicates: [] } } as never)
+  })
+
+  it('shows Edit and Save only after a PDF has been read', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
+
+    await user.upload(screen.getByLabelText('PDF file'), new File(['%PDF-1.4'], 'inv.pdf', { type: 'application/pdf' }))
+    await user.click(screen.getByRole('button', { name: 'Read the PDF' }))
+
+    expect(await screen.findByRole('button', { name: 'Edit' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+  })
+
+  it('saves an unedited read with the read copy and the same copy, and shows the record number', async () => {
+    const user = userEvent.setup()
+    await readIt(user)
+
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(invoiceExtractApi.save).toHaveBeenCalledWith(base, base, false))
+    expect(await screen.findByText(/Saved \(record #31\)/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
+    expect(invoiceExtractApi.listSaved).toHaveBeenCalledTimes(2)       // once on opening, once after saving
+  })
+
+  it('lets a figure be edited, re-checks it on the server, marks the document Edited and saves the edited copy', async () => {
+    const user = userEvent.setup()
+    await readIt(user)
+
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    const total = screen.getByLabelText('Spares line 1 Total')
+    await user.clear(total)
+    await user.type(total, '1651.99')
+
+    await waitFor(() => expect(invoiceExtractApi.recheck).toHaveBeenCalled(), { timeout: 3000 })
+    const calls = vi.mocked(invoiceExtractApi.recheck).mock.calls
+    const sent = calls[calls.length - 1][0]
+    expect(sent.spares[0].total).toBe(1651.99)
+    expect(screen.getAllByText('Edited').length).toBeGreaterThan(0)
+
+    await user.click(screen.getByRole('button', { name: 'Done editing' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled())
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(invoiceExtractApi.save).toHaveBeenCalled())
+    const [readCopy, savedCopy] = vi.mocked(invoiceExtractApi.save).mock.calls[0]
+    expect(readCopy.spares[0].total).toBe(1651.49)
+    expect(savedCopy.spares[0].total).toBe(1651.99)
+  })
+
+  it('discards edits back to what was read', async () => {
+    const user = userEvent.setup()
+    await readIt(user)
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    const code = screen.getByLabelText('Spares line 1 Code')
+    await user.clear(code)
+    await user.type(code, 'XX1')
+    await user.click(screen.getByRole('button', { name: 'Discard edits' }))
+
+    expect(screen.queryByRole('button', { name: 'Discard edits' })).not.toBeInTheDocument()
+    expect(screen.getByText('ID334315')).toBeInTheDocument()
+  })
+
+  it('warns, but still allows saving, when checks fail', async () => {
+    vi.mocked(invoiceExtractApi.extract).mockResolvedValue({
+      data: { ...base, checks: [{ name: 'spares #1 total = taxable + tax', ok: false, detail: '1651.99 vs 1651.49' }], checksPassed: 0, checksTotal: 1 },
+    } as never)
+    const user = userEvent.setup()
+    await readIt(user)
+
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByRole('alertdialog', { name: 'Confirm save' })).toHaveTextContent('1 check do not pass')
+    expect(invoiceExtractApi.save).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Save anyway' }))
+    await waitFor(() => expect(invoiceExtractApi.save).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText(/Saved \(record #31\)/)).toBeInTheDocument()
+  })
+
+  it('warns about an invoice number that is already saved and saves another copy only when confirmed', async () => {
+    vi.mocked(invoiceExtractApi.save)
+      .mockResolvedValueOnce({ data: { saved: false, duplicates: [{ id: 7, documentType: 'TAX_INVOICE', documentLabel: 'Tax invoice (IGST)', fileName: 'old.pdf', checksPassed: 2, checksTotal: 2, edited: false, savedAt: '2026-12-10T10:00:00Z', savedByName: 'Asha' }] } } as never)
+      .mockResolvedValueOnce({ data: { saved: true, id: 32, duplicates: [] } } as never)
+    const user = userEvent.setup()
+    await readIt(user)
+
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    const box = await screen.findByRole('alertdialog', { name: 'Confirm save' })
+    expect(box).toHaveTextContent('already saved')
+    expect(box).toHaveTextContent('Record #7')
+    await user.click(screen.getByRole('button', { name: 'Save another copy' }))
+    await waitFor(() => expect(invoiceExtractApi.save).toHaveBeenLastCalledWith(base, base, true))
+    expect(await screen.findByText(/Saved \(record #32\)/)).toBeInTheDocument()
+  })
+
+  it('lists the saved invoices and opens one read-only', async () => {
+    vi.mocked(invoiceExtractApi.listSaved).mockResolvedValue({ data: [{ id: 5, documentType: 'TAX_INVOICE', documentLabel: 'Tax invoice (IGST)', fileName: 'a.pdf', docNo: '7731162600134', jobCardNo: '4010734608', vehicleNo: 'CG00AA0003', grandTotal: 16644.11, checksPassed: 2, checksTotal: 2, edited: true, savedByName: 'Asha', savedAt: '2026-12-10T10:00:00Z' }] } as never)
+    vi.mocked(invoiceExtractApi.getSaved).mockResolvedValue({ data: { row: { id: 5, documentType: 'TAX_INVOICE', documentLabel: 'Tax invoice (IGST)', fileName: 'a.pdf', checksPassed: 2, checksTotal: 2, edited: true, savedByName: 'Asha', savedAt: '2026-12-10T10:00:00Z' }, invoice: base, read: base } } as never)
+    window.scrollTo = vi.fn() as never
+    const user = userEvent.setup()
+    renderPage()
+
+    const list = await screen.findByRole('region', { name: 'Saved invoices' })
+    expect(within(list).getByText('7731162600134')).toBeInTheDocument()
+    expect(within(list).getByText('Edited')).toBeInTheDocument()
+    await user.click(within(list).getByRole('button', { name: 'Open saved invoice 5' }))
+
+    expect(await screen.findByText('Saved record #5')).toBeInTheDocument()
+    expect(screen.getByText('MAIN FILTER KIT')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Download CSV' })).toBeEnabled()
   })
 })
 

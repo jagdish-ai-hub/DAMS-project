@@ -1235,4 +1235,100 @@ public class InvoiceExtractor {
         }
         return ck;
     }
+
+    // ================================================================================================ RE-CHECK AN EDITED DOCUMENT
+
+    /**
+     * Re-runs the same checks on a document that a person has edited (rev 102). Lines, printed totals and the HSN summary
+     * are taken as they now stand; the document type decides which set of checks applies. Nothing is read from a PDF.
+     */
+    public InvoiceExtractResponse recheck(InvoiceExtractResponse d) {
+        List<Raw> spares = rawRows(d.spares());
+        List<Raw> lube = rawRows(d.lube());
+        List<Raw> labour = rawRows(d.labour());
+        Map<String, BigDecimal> tot = new LinkedHashMap<>();
+        List<Check> checks;
+        String type = d.documentType() == null ? "" : d.documentType();
+        switch (type) {
+            case "WARRANTY_CLAIM", "AMC_CLAIM" -> {
+                reverse(d, tot, Map.of("Parts net total", "parts_net_total", "Labour net total", "labour_net_total", "Lube net total", "lube_net_total",
+                    "Sublet net total", "sublet_net_total", "Grand total", "grand_total"));
+                checks = checkClaim(spares, labour, lube, tot, hsnRows(d));
+            }
+            case "SPARES_COUNTER" -> {
+                reverse(d, tot, Map.of("Spare parts total", "parts_total", "Part taxable amount", "taxable", "Sub total amount", "sub_total",
+                    "Gross total", "gross", "Round off", "round_off", "Total invoice amount", "invoice_total"));
+                double pct = 0;
+                double tax = 0;
+                for (Total t : d.totals()) {
+                    Matcher m = Pattern.compile("GST @ ([\\d.]+) %").matcher(t.label());
+                    if (m.find()) {
+                        pct += Double.parseDouble(m.group(1));
+                        tax += nz(t.value());
+                    }
+                }
+                tot.put("tax_rate_pct", BigDecimal.valueOf(pct));
+                tot.put("tax_printed", BigDecimal.valueOf(round2(tax)));
+                for (Raw r : spares) r.price = BigDecimal.valueOf(round2(nz(r.unit) + (nz(r.qty) == 0 ? 0 : nz(r.discount) / nz(r.qty))));
+                checks = checkSale(spares, tot, hsnRows(d));
+            }
+            default -> {
+                reverse(d, tot, Map.of("Spares taxable amount", "spares_taxable", "Spares sub total (with tax)", "spares_total",
+                    "Lube taxable amount", "lube_taxable", "Lube sub total (with tax)", "lube_total", "Labour taxable amount", "labour_taxable",
+                    "Labour sub total (with tax)", "labour_total", "Invoice amount", "invoice_amount", "Net payable", "net_payable"));
+                Map<String, List<Raw>> tables = new LinkedHashMap<>();
+                tables.put("spares", spares);
+                tables.put("lube", lube);
+                tables.put("labour", labour);
+                checks = checkTax(tables, tot, hsnRows(d));
+            }
+        }
+        return new InvoiceExtractResponse(d.fileName(), d.documentType(), d.documentLabel(), d.header(), d.spares(), d.lube(), d.labour(), d.freeItems(),
+            d.totals(), d.hsnSummary(), checks, List.of(), passed(checks), checks.size());
+    }
+
+    private static void reverse(InvoiceExtractResponse d, Map<String, BigDecimal> tot, Map<String, String> labelToKey) {
+        for (Total t : d.totals()) {
+            String key = labelToKey.get(t.label());
+            if (key != null) tot.put(key, t.value());
+        }
+    }
+
+    private static List<HsnRow> hsnRows(InvoiceExtractResponse d) {
+        return d.hsnSummary() == null ? List.of() : d.hsnSummary();
+    }
+
+    private static List<Raw> rawRows(List<Item> items) {
+        List<Raw> out = new ArrayList<>();
+        if (items == null) return out;
+        for (Item i : items) {
+            Raw r = new Raw();
+            r.page = i.page() == null ? 1 : i.page();
+            try {
+                r.sno = i.sno() == null ? null : Integer.valueOf(i.sno().strip());
+            } catch (NumberFormatException e) {
+                r.sno = null;
+            }
+            r.code = i.code() == null ? "" : i.code();
+            r.hsn = i.hsnSac() == null ? "" : i.hsnSac();
+            r.gstRate = i.gstRate();
+            r.description = i.description() == null ? "" : i.description();
+            r.qty = i.qty();
+            r.uom = i.uom();
+            r.manHr = i.manHr();
+            r.ratePerHr = i.ratePerHr();
+            r.unit = i.unitAmount();
+            r.discount = i.discount();
+            r.handling = i.handling();
+            r.taxable = i.taxable();
+            r.cgst = i.cgst();
+            r.sgst = i.sgst();
+            r.igst = i.igst();
+            r.kfc = i.kfc();
+            r.tds = i.tds();
+            r.total = i.total();
+            out.add(r);
+        }
+        return out;
+    }
 }

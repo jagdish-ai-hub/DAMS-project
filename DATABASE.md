@@ -1,7 +1,7 @@
 # DAMS database schema
 
 The whole PostgreSQL schema as Mermaid diagrams (GitHub draws them). It is **generated from the real database** with every
-Flyway migration applied — 43 tables, 121 foreign keys — so it matches the code. Regenerate it after adding a
+Flyway migration applied — 44 tables, 123 foreign keys — so it matches the code. Regenerate it after adding a
 migration: `python3 scripts/generate-db-diagram.py` (see the top of that script).
 
 **How to read it:** `PK` primary key · `FK` foreign key · `UK` unique. A solid crow’s-foot line `}o--||` means *many rows point at
@@ -141,7 +141,7 @@ erDiagram
   inv_transfer_event }o--|| inv_transfer : "transfer_id"
 ```
 
-Tables with no link left to draw here (they only point at `organization`, `branch` or `app_user`, or — for `audit_event` and `attachment` — at any kind of document by type and id): `ai_query_log`, `app_user`, `attachment`, `audit_event`, `branch`, `branch_cash_opening`, `cash_day_close`, `document_sequence`, `inv_role_permission`, `organization`, `platform_setting`, `upi_vpa`, `user_branch_access`, `user_role_grant`.
+Tables with no link left to draw here (they only point at `organization`, `branch` or `app_user`, or — for `audit_event` and `attachment` — at any kind of document by type and id): `ai_query_log`, `app_user`, `attachment`, `audit_event`, `branch`, `branch_cash_opening`, `cash_day_close`, `document_sequence`, `extracted_invoice`, `inv_role_permission`, `organization`, `platform_setting`, `upi_vpa`, `user_branch_access`, `user_role_grant`.
 
 ## 2. People, branches and the organisation
 
@@ -780,12 +780,30 @@ erDiagram
 
 Tables not placed in a group above.
 
-Tables in this group: `inv_import`, `inv_movement`, `inv_part`, `inv_part_code_history`, `inv_role_permission`, `inv_stock`, `inv_transfer`, `inv_transfer_cost`, `inv_transfer_event`.
+Tables in this group: `extracted_invoice`, `inv_import`, `inv_movement`, `inv_part`, `inv_part_code_history`, `inv_role_permission`, `inv_stock`, `inv_transfer`, `inv_transfer_cost`, `inv_transfer_event`.
 
 ```mermaid
 erDiagram
   branch {
     bigint id PK
+  }
+  extracted_invoice {
+    bigint id PK
+    bigint org_id FK
+    varchar document_type
+    varchar document_label
+    varchar file_name
+    varchar doc_no
+    varchar job_card_no
+    varchar vehicle_no
+    numeric grand_total
+    int checks_passed
+    int checks_total
+    boolean edited
+    text read_json
+    text saved_json
+    bigint saved_by FK
+    timestamptz saved_at
   }
   inv_import {
     bigint id PK

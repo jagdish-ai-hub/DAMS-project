@@ -40,6 +40,7 @@ class InvoiceExtractControllerSecurityTest {
     @MockBean private BranchRepository actingBranchRepo;
     @MockBean private JwtUtil jwtUtil;
     @MockBean private InvoiceExtractService service;
+    @MockBean private com.dams.invoiceextract.service.ExtractedInvoiceService savedService;
 
     @Autowired private MockMvc mockMvc;
 
@@ -77,6 +78,39 @@ class InvoiceExtractControllerSecurityTest {
         mockMvc.perform(multipart("/api/v1/invoice-extract").file(pdf()).header("Authorization", "Bearer fm-token"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.documentType").value("TAX_INVOICE"));
+    }
+
+    private static final String SAVE_BODY = "{\"read\":{},\"invoice\":{},\"confirmDuplicate\":false}";
+
+    @Test
+    void savingWithoutAToken_is401() throws Exception {
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/invoice-extract/saved")
+                .contentType("application/json").content(SAVE_BODY))
+            .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void anAccountant_cannotSaveOrListSavedInvoices() throws Exception {
+        stubToken("acc-token", 8L, 1L, Role.ACCOUNTANT);
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/invoice-extract/saved")
+                .contentType("application/json").content(SAVE_BODY).header("Authorization", "Bearer acc-token"))
+            .andExpect(status().isForbidden());
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/invoice-extract/saved")
+                .header("Authorization", "Bearer acc-token"))
+            .andExpect(status().isForbidden());
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/invoice-extract/recheck")
+                .contentType("application/json").content("{}").header("Authorization", "Bearer acc-token"))
+            .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void aFinanceManager_canListSavedInvoices() throws Exception {
+        stubToken("fm-token", 9L, 1L, Role.FINANCE_MANAGER);
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/invoice-extract/saved")
+                .header("Authorization", "Bearer fm-token"))
+            .andExpect(status().isOk());
     }
 
     private void stubToken(String token, Long userId, Long orgId, Role role) {
