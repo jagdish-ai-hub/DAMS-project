@@ -48,6 +48,17 @@ public class CashDateLock {
         check(orgId, branchId, transactionDate, "A cash " + lineKind + " line");
     }
 
+    /** The latest closed day for the branch, or null when nothing is closed yet. */
+    public LocalDate lockedThrough(Long orgId, Long branchId) {
+        return cashDayCloseRepo.findFirstByOrgIdAndBranchIdOrderByCloseDateDesc(orgId, branchId)
+            .map(CashDayClose::getCloseDate).orElse(null);
+    }
+
+    /** The branch code for an error message. */
+    public String branchCode(Long orgId, Long branchId) {
+        return branchRepo.findByIdAndOrgId(branchId, orgId).map(Branch::getCode).orElse("?");
+    }
+
     private void check(Long orgId, Long branchId, LocalDate transactionDate, String what) {
         LocalDate lockedThrough = cashDayCloseRepo
             .findFirstByOrgIdAndBranchIdOrderByCloseDateDesc(orgId, branchId)

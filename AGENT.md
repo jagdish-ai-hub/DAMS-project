@@ -97,6 +97,26 @@ accountants, plus the owner's live window into branch operations.
   override tools available to fix it. The Accountant resends it straight
   to the FM. An Accountant's own query on a fresh SUBMITTED entry is
   unchanged — that still goes to the Cashier. See plan.md rev 49.
+  **Correct date (rev 103).** A cashier's wrong date (16 Dec typed for 16 Nov)
+  locks with the entry once it is reviewed, and the cash day it belongs to
+  may already be closed. An **Accountant or Finance Manager** can press
+  **Correct date** on a payment line, an expense line, or a cash movement
+  that the cashier has handed over (submitted, verified, FM-queried,
+  approved; an expense also when closed) — never a draft, a queried-back or
+  a rejected one (the cashier still edits those). It needs a **reason**; the
+  old date, new date and reason go to the audit trail (`DATE_CORRECTED`) and
+  show in the document's History. Refused: a **future** date, the **same**
+  date, a document you created or last modified (maker-checker), and — for
+  anything that touches the cash drawer (a cash-mode line, any cash
+  movement) — a date **on or before the branch's latest closed cash day**,
+  whether the date is being moved *into* a closed day or *out of* one. To
+  fix a date inside a closed day the Owner first reopens the closed days
+  (latest first), the date is corrected, and the day is closed again. A
+  non-cash line (UPI, bank) never touches the drawer, so only the future-date
+  rule applies. Correcting a date never changes "last modified by", so the
+  review chain is undisturbed. The create/save screens still stop a future
+  date in the browser; a blanket server-side future-date check on *creating*
+  entries is not part of this change.
 - **CASHIER** — exactly one branch. Creates Receive and Expense entries,
   adds payments against existing job cards, does daily cash closing.
 

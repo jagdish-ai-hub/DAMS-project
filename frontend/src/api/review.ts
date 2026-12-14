@@ -121,6 +121,18 @@ export const reviewApi = {
   overrideLine(t: ReviewType, id: number, lineNo: number, amount: number, reason: string) {
     return api.post<ReceiveDocument | ExpenseDocument>(`${base(t)}/${id}/lines/${lineNo}/override`, { amount, reason })
   },
+  /**
+   * rev 103 "Correct date" — Accountant / Finance Manager fix a payment (or expense) line's date on a
+   * reviewed document. The server keeps the old date + reason in the audit trail and refuses a future
+   * date or one inside a closed cash day.
+   */
+  correctLineDate(t: 'receipt' | 'expense', id: number, lineNo: number, newDate: string, reason: string) {
+    return api.post<ReceiveDocument | ExpenseDocument>(`${base(t)}/${id}/lines/${lineNo}/correct-date`, { newDate, reason })
+  },
+  /** rev 103 — the same for a cash movement's single date. */
+  correctCashDate(id: number, newDate: string, reason: string) {
+    return api.post<AnyReviewDoc>(`/api/v1/cash-documents/${id}/correct-date`, { newDate, reason })
+  },
   /** Receipts only — the job card's invoice amount, not a settlement line. */
   overrideInvoiceAmount(id: number, amount: number, reason: string) {
     return api.post<ReceiveDocument>(`/api/v1/receipts/${id}/override-invoice-amount`, { amount, reason })

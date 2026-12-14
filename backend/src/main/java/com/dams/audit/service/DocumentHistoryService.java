@@ -116,6 +116,9 @@ public class DocumentHistoryService {
                     ? ": " + d.get("fromCustomerName") + " → " + d.get("toCustomerName") : "");
             // Organization / module-level events (rev 94), never on a document — keep the switch exhaustive
             case SPARE_PERMISSIONS_CHANGED -> "Spare Parts permissions changed";
+            case DATE_CORRECTED -> "Corrected a date"
+                + (d.get("dateBefore") != null && d.get("dateAfter") != null
+                    ? ": " + d.get("dateBefore") + " → " + d.get("dateAfter") : "");
         };
     }
 

@@ -7,6 +7,22 @@
 
 ## Revision log
 
+- **rev 103 (2026-12-14)** — **Correct date on a reviewed entry.** Trigger: a Jeypore receipt's ₹1,650 cash line was typed
+  16 Dec instead of 16 Nov, so it was missing from the 16 Nov cash flow (day close variance +₹1,650) and would double-count on
+  16 Dec. The screens cap the date at today but the server never refused a future date, and once reviewed the cashier's lines are
+  locked. Owner-approved plan (item 1 only; a blanket server-side future-date check on create/save was declared **not required**).
+  Migration **V54** (add-only): widens the `audit_event` event-type CHECK with `DATE_CORRECTED`. New endpoints (Accountant or
+  Finance Manager): `POST /receipts/{id}/lines/{lineNo}/correct-date`, `POST /expenses/{id}/lines/{lineNo}/correct-date`,
+  `POST /cash-documents/{id}/correct-date`, body `{newDate, reason}`. `DateCorrectionService` enforces: reason required; new date ≠
+  old and not in the future; document not DRAFT / QUERIED / REJECTED; branch scope + maker-checker (`requireCanReview`, Owner not
+  allowed); for cash-affecting entries (cash-mode lines, every cash movement) neither the old nor the new date may be on/before the
+  branch's latest closed cash day (`CashDateLock.lockedThrough`). Audit keeps line no/id, old date, new date and reason; History
+  reads "Corrected a date: A → B" with the reason as the note; Recent activity lists it. Frontend: **Correct date** beside each line
+  date (receipt/expense, shared `RecordCard`) and beside the date of a cash movement (`CashRecordCard`) on the Accountant and
+  Finance Manager review panes; the editor stays open with the typed reason when the server refuses. Tests: `DateCorrectionServiceTest`
+  (13), security tests (Accountant/FM 200; Owner/Cashier 403; blank reason/missing date 400), `correctDate.test.tsx`. Verified on a
+  local run: non-cash line into a closed day 200, cash line/movement into a closed day 409, future 400, queried receipt 409, Owner and
+  Cashier 403, audit rows written, button shown on the Accountant's Approved receipt.
 - **rev 102 (2026-12-13)** — **Extract invoice: Edit and Save.** Owner request: "give save button after extraction and an edit
   button before saving". Decisions (owner-confirmed): Save **keeps a record** only (no job card / receipt / expense is touched);
   Edit covers **everything on the screen**; failed checks and duplicate document numbers **warn, never block**. Migration **V53**

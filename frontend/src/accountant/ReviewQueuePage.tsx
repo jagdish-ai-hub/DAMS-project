@@ -8,7 +8,7 @@ import { reviewApi, type ReviewQueueItem, type ReviewType } from '../api/review'
 import { exportApi } from '../api/export'
 import { card, ErrorBanner, ghostBtn, primaryBtn, Modal, Badge, Skeleton, SkeletonRows, inr, fmtDate, fmtDateShort, inputStyle, th, td, istToday } from '../shell/ui'
 import { FileSpreadsheet } from 'lucide-react'
-import { RecordCard, CashRecordCard, QueryRejectBox, Tag, apiError, EXPENSE_STATUS_EDITABLE, isMakerOf, MakerBlockedNote, type AnyDoc } from '../review/reviewShared'
+import { RecordCard, CashRecordCard, QueryRejectBox, Tag, apiError, dateCorrectable, EXPENSE_STATUS_EDITABLE, isMakerOf, MakerBlockedNote, type AnyDoc } from '../review/reviewShared'
 import AddPaymentModal from '../cashier/AddPaymentModal'
 import { StatBox, statPanel } from '../review/StatBox'
 import GlobalSearch from '../shared/GlobalSearch'
@@ -1105,15 +1105,24 @@ function RecordDetail(props: {
   // rev 49: an Accountant may add a payment too, same window as the override tools —
   // while they're actively reviewing it, not after it's moved on.
   const canAddPayment = receipt != null && (canReview || canResendToFm)
+  // rev 103 — once the cashier has handed it over (any reviewed state) the Accountant may fix a wrong date.
+  const canCorrectDate = dateCorrectable(wf) && !isMaker
 
-  async function run(fn: () => Promise<unknown>, message: string, keepOpen = false) {
+  async function run(fn: () => Promise<unknown>, message: string, keepOpen = false): Promise<void> {
+    await runOk(fn, message, keepOpen)
+  }
+
+  /** Same as run, but says whether it worked — the "Correct date" editor stays open when it did not. */
+  async function runOk(fn: () => Promise<unknown>, message: string, keepOpen = false): Promise<boolean> {
     setBusy(true)
     setError('')
     try {
       await fn()
       props.onDone(message, keepOpen)
+      return true
     } catch (e) {
       setError(apiError(e, 'The action could not be completed.'))
+      return false
     } finally {
       setBusy(false)
     }
@@ -1144,11 +1153,25 @@ function RecordDetail(props: {
       )}
       <ErrorBanner message={error} />
       {cash
-        ? <CashRecordCard doc={doc as CashDocument} />
+        ? (
+          <CashRecordCard
+            doc={doc as CashDocument}
+            canCorrectDate={canCorrectDate}
+            busy={busy}
+            onError={setError}
+            onCorrectDate={(newDate, reason) => runOk(
+              () => reviewApi.correctCashDate(doc.id, newDate, reason),
+              `${docNo} — date corrected to ${newDate}; the old date stays in the history`, true)}
+          />
+        )
         : (
           <RecordCard
             doc={doc as AnyDoc}
             canOverride={canReview || canResendToFm}
+            canCorrectDate={canCorrectDate}
+            onCorrectDate={(lineNo, newDate, reason) => runOk(
+              () => reviewApi.correctLineDate(type as 'receipt' | 'expense', doc.id, lineNo, newDate, reason),
+              `Line ${lineNo} — date corrected to ${newDate}; the old date stays in the history`, true)}
             canUploadDocs
             busy={busy}
             onError={setError}

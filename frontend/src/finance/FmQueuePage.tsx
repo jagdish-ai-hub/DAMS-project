@@ -7,7 +7,7 @@ import { reviewApi, type FmQueue, type ReviewQueueItem, type ReviewType } from '
 import { jobCardsApi } from '../api/jobCards'
 import { mastersApi, type MasterRow } from '../api/masters'
 import { card, ErrorBanner, ghostBtn, primaryBtn, inputStyle, Modal, Skeleton, SkeletonRows, inr, fmtDateShort } from '../shell/ui'
-import { RecordCard, CashRecordCard, QueryRejectBox, Tag, apiError, EXPENSE_STATUS_EDITABLE, isMakerOf, MakerBlockedNote, type AnyDoc } from '../review/reviewShared'
+import { RecordCard, CashRecordCard, QueryRejectBox, Tag, apiError, dateCorrectable, EXPENSE_STATUS_EDITABLE, isMakerOf, MakerBlockedNote, type AnyDoc } from '../review/reviewShared'
 import GlobalSearch from '../shared/GlobalSearch'
 import { useAuth } from '../auth/useAuth'
 import AiClaimBanner from './AiClaimBanner'
@@ -508,14 +508,21 @@ function FmDetail(props: {
   // (AGENT.md closing-rule #3) — say so rather than leaving the FM guessing.
   const claimPendingApproval = isClaim && !isOpenClaim && !claimSettled
 
-  async function run(fn: () => Promise<unknown>, message: string, keepOpen = false) {
+  async function run(fn: () => Promise<unknown>, message: string, keepOpen = false): Promise<void> {
+    await runOk(fn, message, keepOpen)
+  }
+
+  /** Same as run, but says whether it worked — the "Correct date" editor stays open when it did not. */
+  async function runOk(fn: () => Promise<unknown>, message: string, keepOpen = false): Promise<boolean> {
     setBusy(true)
     setError('')
     try {
       await fn()
       props.onDone(message, keepOpen)
+      return true
     } catch (e) {
       setError(apiError(e, 'The action could not be completed.'))
+      return false
     } finally {
       setBusy(false)
     }
@@ -547,11 +554,25 @@ function FmDetail(props: {
       )}
       <ErrorBanner message={error} />
       {cash
-        ? <CashRecordCard doc={doc as CashDocument} />
+        ? (
+          <CashRecordCard
+            doc={doc as CashDocument}
+            canCorrectDate={dateCorrectable(wf) && !isMaker}
+            busy={busy}
+            onError={setError}
+            onCorrectDate={(newDate, reason) => runOk(
+              () => reviewApi.correctCashDate(doc.id, newDate, reason),
+              `${docNo} — date corrected to ${newDate}; the old date stays in the history`, true)}
+          />
+        )
         : (
           <RecordCard
             doc={doc as AnyDoc}
             canOverride={false}
+            canCorrectDate={dateCorrectable(wf) && !isMaker}
+            onCorrectDate={(lineNo, newDate, reason) => runOk(
+              () => reviewApi.correctLineDate(type as 'receipt' | 'expense', doc.id, lineNo, newDate, reason),
+              `Line ${lineNo} — date corrected to ${newDate}; the old date stays in the history`, true)}
             busy={busy}
             onError={setError}
             onOverride={async () => {}}
