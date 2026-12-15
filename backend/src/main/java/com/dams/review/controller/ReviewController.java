@@ -8,12 +8,14 @@ import com.dams.review.dto.BulkApproveResponse;
 import com.dams.review.dto.BulkVerifyRequest;
 import com.dams.review.dto.BulkVerifyResponse;
 import com.dams.review.dto.ChangeStatusRequest;
+import com.dams.review.dto.DateCorrectionRequest;
 import com.dams.review.dto.FmQueue;
 import com.dams.review.dto.LineOverrideRequest;
 import com.dams.review.dto.QueryRequest;
 import com.dams.review.dto.RejectRequest;
 import com.dams.review.dto.ReviewerResponse;
 import com.dams.review.dto.ReviewQueueItem;
+import com.dams.review.service.DateCorrectionService;
 import com.dams.review.service.ReviewService;
 import com.dams.review.service.ReviewerLookupService;
 import com.dams.user.entity.Role;
@@ -41,10 +43,13 @@ public class ReviewController {
 
     private final ReviewService reviewService;
     private final ReviewerLookupService reviewerLookupService;
+    private final DateCorrectionService dateCorrectionService;
 
-    public ReviewController(ReviewService reviewService, ReviewerLookupService reviewerLookupService) {
+    public ReviewController(ReviewService reviewService, ReviewerLookupService reviewerLookupService,
+                            DateCorrectionService dateCorrectionService) {
         this.reviewService = reviewService;
         this.reviewerLookupService = reviewerLookupService;
+        this.dateCorrectionService = dateCorrectionService;
     }
 
     // ---- who can clear a maker-checker-blocked entry (rev 59) ----
@@ -202,6 +207,29 @@ public class ReviewController {
     public ReceiveDocumentResponse overrideReceiptLine(@PathVariable Long id, @PathVariable Integer lineNo,
                                                        @Valid @RequestBody LineOverrideRequest request) {
         return reviewService.overrideReceiptLine(id, lineNo, request.amount(), request.reason().trim());
+    }
+
+    @PostMapping("/receipts/{id}/lines/{lineNo}/correct-date")
+    @Operation(summary = "Correct one payment line's date on a reviewed receipt (reason required, audited)")
+    @PreAuthorize("hasAnyAuthority('ACCOUNTANT','FINANCE_MANAGER')")
+    public ReceiveDocumentResponse correctReceiptLineDate(@PathVariable Long id, @PathVariable Integer lineNo,
+                                                          @Valid @RequestBody DateCorrectionRequest request) {
+        return dateCorrectionService.correctReceiptLineDate(id, lineNo, request.newDate(), request.reason().trim());
+    }
+
+    @PostMapping("/expenses/{id}/lines/{lineNo}/correct-date")
+    @Operation(summary = "Correct one expense line's date on a reviewed expense (reason required, audited)")
+    @PreAuthorize("hasAnyAuthority('ACCOUNTANT','FINANCE_MANAGER')")
+    public ExpenseDocumentResponse correctExpenseLineDate(@PathVariable Long id, @PathVariable Integer lineNo,
+                                                          @Valid @RequestBody DateCorrectionRequest request) {
+        return dateCorrectionService.correctExpenseLineDate(id, lineNo, request.newDate(), request.reason().trim());
+    }
+
+    @PostMapping("/cash-documents/{id}/correct-date")
+    @Operation(summary = "Correct a reviewed cash movement's date (reason required, audited)")
+    @PreAuthorize("hasAnyAuthority('ACCOUNTANT','FINANCE_MANAGER')")
+    public CashDocumentResponse correctCashDate(@PathVariable Long id, @Valid @RequestBody DateCorrectionRequest request) {
+        return dateCorrectionService.correctCashDate(id, request.newDate(), request.reason().trim());
     }
 
     @PostMapping("/receipts/{id}/override-invoice-amount")

@@ -34,5 +34,7 @@ public enum EventType {
     /** rev 77 — the Owner moved a vehicle to another customer. */
     VEHICLE_MOVED,
     /** rev 94 — the Owner changed what Inventory Manager / Store Keeper may do. */
-    SPARE_PERMISSIONS_CHANGED
+    SPARE_PERMISSIONS_CHANGED,
+    /** rev 103 — an Accountant / Finance Manager corrected a line's (or cash movement's) transaction date. */
+    DATE_CORRECTED
 }

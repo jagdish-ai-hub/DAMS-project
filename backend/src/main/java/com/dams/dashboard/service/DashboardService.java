@@ -82,7 +82,7 @@ public class DashboardService {
         EventType.QUERIED, EventType.REJECTED, EventType.CLOSED, EventType.SETTLED, EventType.CREATED,
         EventType.LINE_ADDED, EventType.OVERRIDE, EventType.STATUS_CHANGED, EventType.CATEGORY_CHANGED,
         EventType.CLAIM_TYPE_CHANGED, EventType.TRANSFERRED_TO_CLAIM, EventType.APPROVAL_REQUESTED,
-        EventType.PRE_APPROVED, EventType.CASH_REOPENED);
+        EventType.PRE_APPROVED, EventType.CASH_REOPENED, EventType.DATE_CORRECTED);
 
     private final SettlementLineRepository settlementLineRepo;
     private final ExpenseLineRepository expenseLineRepo;
@@ -674,6 +674,7 @@ public class DashboardService {
             case PRE_APPROVED -> "Pre-approved";
             case CASH_REOPENED -> "Re-opened the";
             case VEHICLE_MOVED -> "Moved a vehicle on";
+            case DATE_CORRECTED -> "Corrected a date on";
             default -> type.name();
         };
     }

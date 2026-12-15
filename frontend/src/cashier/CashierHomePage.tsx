@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { searchApi, type SearchHit } from '../api/search'
 import { customersApi, type CustomerHistory, type CustomerExpenseEntry } from '../api/customers'
-import { card, ErrorBanner, Skeleton, SkeletonRows, inr, initials, fmtDateShort } from '../shell/ui'
+import { card, ErrorBanner, Skeleton, SkeletonRows, inr, initials, fmtDateShort, enteredNote } from '../shell/ui'
 import AddPaymentModal from './AddPaymentModal'
 import { useExitGhost } from '../shell/motion'
 import { ApprovalsBox, QueriesBox, useInbox } from './InboxBoxes'
@@ -575,6 +575,9 @@ function CustomerHistoryView(props: {
                   }}>
                     <span style={{ width: 96, color: 'var(--faint)', fontSize: '0.76rem', flexShrink: 0 }}>
                       {fmtDateShort(t.date)}
+                      {enteredNote(t.date, t.enteredAt) && (
+                        <span style={{ display: 'block', fontSize: '0.64rem', color: 'var(--amber)' }}>{enteredNote(t.date, t.enteredAt)}</span>
+                      )}
                     </span>
                     <span style={{ flex: 1, minWidth: 0, color: 'var(--muted)', overflowWrap: 'anywhere' }}>
                       {t.description}{t.mode ? ` · ${t.mode}` : ''} · {t.lineId}

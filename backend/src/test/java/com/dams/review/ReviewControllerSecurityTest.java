@@ -59,6 +59,8 @@ class ReviewControllerSecurityTest {
     @MockBean
     private ReviewService reviewService;
     @MockBean
+    private com.dams.review.service.DateCorrectionService dateCorrectionService;
+    @MockBean
     private com.dams.review.service.ReviewerLookupService reviewerLookupService;
     @MockBean
     private JobCardService jobCardService;
@@ -256,6 +258,41 @@ class ReviewControllerSecurityTest {
         mockMvc.perform(post("/api/v1/receipts/1/override-invoice-amount").header("Authorization", "Bearer fm-token")
                 .contentType(MediaType.APPLICATION_JSON).content("{\"amount\":10,\"reason\":\"r\"}"))
             .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void correctDate_okForAccountantAndFinanceManager_forbiddenForOwnerAndCashier() throws Exception {
+        String body = "{\"newDate\":\"2026-11-16\",\"reason\":\"typo\"}";
+        when(dateCorrectionService.correctReceiptLineDate(any(), any(), any(), any())).thenReturn(mock(ReceiveDocumentResponse.class));
+        when(dateCorrectionService.correctExpenseLineDate(any(), any(), any(), any())).thenReturn(mock(com.dams.expense.dto.ExpenseDocumentResponse.class));
+        when(dateCorrectionService.correctCashDate(any(), any(), any())).thenReturn(mock(com.dams.cash.dto.CashDocumentResponse.class));
+
+        for (Role role : new Role[]{Role.ACCOUNTANT, Role.FINANCE_MANAGER}) {
+            stubToken("ok-token", 6L, 1L, role);
+            for (String path : new String[]{"/api/v1/receipts/1/lines/1/correct-date",
+                "/api/v1/expenses/1/lines/1/correct-date", "/api/v1/cash-documents/1/correct-date"}) {
+                mockMvc.perform(post(path).header("Authorization", "Bearer ok-token")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isOk());
+            }
+        }
+        for (Role role : new Role[]{Role.OWNER, Role.CASHIER}) {
+            stubToken("no-token", 5L, 1L, role);
+            mockMvc.perform(post("/api/v1/receipts/1/lines/1/correct-date").header("Authorization", "Bearer no-token")
+                    .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        }
+    }
+
+    @Test
+    void correctDate_badRequest_withoutReasonOrDate() throws Exception {
+        stubToken("acct-token", 6L, 1L, Role.ACCOUNTANT);
+        mockMvc.perform(post("/api/v1/receipts/1/lines/1/correct-date").header("Authorization", "Bearer acct-token")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"newDate\":\"2026-11-16\",\"reason\":\" \"}"))
+            .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/v1/receipts/1/lines/1/correct-date").header("Authorization", "Bearer acct-token")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"typo\"}"))
+            .andExpect(status().isBadRequest());
     }
 
     @Test

@@ -49,7 +49,10 @@ export interface JobCardSummary {
 }
 
 export interface TimelineEntry {
+  /** The payment date typed on the line ('yyyy-mm-dd') — what cash flow and day close use (rev 104). */
   date: string
+  /** When the line was saved (UTC instant). */
+  enteredAt: string
   description: string
   lineId: string
   mode: string | null

@@ -67,6 +67,26 @@ export function istToday(): string {
   return `${p.year}-${p.month}-${p.day}`
 }
 
+/** An instant's calendar date in India as 'yyyy-mm-dd'. */
+export function istDateOf(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const p = new Intl.DateTimeFormat('en-CA', {
+    timeZone: IST, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(d).reduce<Record<string, string>>((a, x) => { a[x.type] = x.value; return a }, {})
+  return `${p.year}-${p.month}-${p.day}`
+}
+
+/**
+ * rev 104 — "entered 17 Nov 2026" for a payment line saved on a different day than its payment date,
+ * else ''. Shows a mistyped payment date at a glance.
+ */
+export function enteredNote(paymentDate: string, enteredAt: string | null | undefined): string {
+  if (!enteredAt) return ''
+  const day = istDateOf(enteredAt)
+  return day && day !== paymentDate.slice(0, 10) ? `entered ${fmtDateShort(day)}` : ''
+}
+
 /** Up to two uppercase initials from a name, for avatar chips. */
 export function initials(name: string): string {
   return name

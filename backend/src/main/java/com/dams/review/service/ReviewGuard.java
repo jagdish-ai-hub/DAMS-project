@@ -55,6 +55,16 @@ public class ReviewGuard {
         return me;
     }
 
+    /** Assert the caller is acting as an Accountant or a Finance Manager (rev 103 "Correct date"). Returns them. */
+    public AppUser requireAccountantOrFinanceManager() {
+        AppUser me = me();
+        Role role = ActingDetails.effectiveRole(me);
+        if (role != Role.ACCOUNTANT && role != Role.FINANCE_MANAGER) {
+            throw DamsException.forbidden("Only an accountant or a finance manager can correct a date");
+        }
+        return me;
+    }
+
     /** Assert the caller is acting as the Owner (the Owner's Expenses page, rev 60). Returns them. */
     public AppUser requireOwner() {
         AppUser me = me();

@@ -8,7 +8,7 @@ import { BusinessStatusSelect } from '../shared/BusinessStatusSelect'
 import AttachmentsPanel, { type LineTarget } from '../cashier/AttachmentsPanel'
 import { receiptsApi } from '../api/receipts'
 import { expensesApi } from '../api/expenses'
-import { card, Badge, ghostBtn, primaryBtn, inputStyle, inr, fmtDate, fmtDateTime } from '../shell/ui'
+import { card, Badge, ghostBtn, primaryBtn, inputStyle, inr, fmtDate, fmtDateTime, istToday } from '../shell/ui'
 import { actorLabel, ROLE_LABEL } from '../auth/roleLabels'
 import type { AuthUser, Role } from '../auth/AuthContext'
 
@@ -103,6 +103,56 @@ export function wfTone(wf: string): 'green' | 'amber' | 'gray' | 'red' {
   return 'gray'
 }
 
+/** rev 103 — a document the cashier no longer owns (not a draft / queried-back / rejected one). */
+export function dateCorrectable(workflowStatus: string): boolean {
+  return workflowStatus !== 'DRAFT' && workflowStatus !== 'QUERIED' && workflowStatus !== 'REJECTED'
+}
+
+/**
+ * rev 103 "Correct date" — the inline editor + button shared by a settlement/expense line and a
+ * cash movement. The server is authoritative (future date, closed cash day, reason, state); the
+ * screen only stops the obvious mistakes before the round-trip.
+ */
+export function CorrectDate(props: {
+  current: string
+  busy: boolean
+  onError: (msg: string) => void
+  onSave: (newDate: string, reason: string) => Promise<boolean | void>
+}) {
+  const [open, setOpen] = useState(false)
+  const [date, setDate] = useState('')
+  const [reason, setReason] = useState('')
+
+  async function save() {
+    if (!date) { props.onError('Pick the corrected date'); return }
+    if (date === props.current.slice(0, 10)) { props.onError('The corrected date is the same as the current date'); return }
+    if (date > istToday()) { props.onError('The corrected date cannot be in the future'); return }
+    if (!reason.trim()) { props.onError('A reason is required to correct the date'); return }
+    // keep the editor open (and the typed reason) when the server refuses — the error shows above
+    if ((await props.onSave(date, reason.trim())) !== false) setOpen(false)
+  }
+
+  if (!open) {
+    return (
+      <button type="button"
+        onClick={() => { setOpen(true); setDate(props.current.slice(0, 10)); setReason(''); props.onError('') }}
+        style={{ ...ghostBtn, marginLeft: 8, padding: '6px 10px', fontSize: '0.74rem', minHeight: 34 }}>
+        Correct date
+      </button>
+    )
+  }
+  return (
+    <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6, background: 'var(--amber-bg)', border: '1px solid #EAD3AE', borderRadius: 8, padding: 8, flexWrap: 'wrap' }}>
+      <input type="date" aria-label="Corrected date" value={date} max={istToday()} onChange={(e) => setDate(e.target.value)}
+        style={{ ...inputStyle, width: 150, padding: '5px 8px' }} />
+      <input aria-label="Reason for the date correction" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason (required)" maxLength={300}
+        style={{ ...inputStyle, flex: 1, minWidth: 140, padding: '5px 8px' }} />
+      <button type="button" onClick={save} disabled={props.busy} style={{ ...primaryBtn(props.busy), padding: '5px 10px', fontSize: '0.76rem', minHeight: 32 }}>Save date</button>
+      <button type="button" onClick={() => setOpen(false)} style={{ ...ghostBtn, padding: '5px 9px', fontSize: '0.76rem', minHeight: 32 }}>Cancel</button>
+    </div>
+  )
+}
+
 export function Tag({ children }: { children: ReactNode }) {
   return (
     <span style={{
@@ -155,6 +205,9 @@ export function RecordCard(props: {
   onOverrideInvoice?: (amount: number, reason: string) => Promise<void>
   /** The Accountant may add documents (and notes) from here (rev 72); everyone else only views them. */
   canUploadDocs?: boolean
+  /** rev 103 — Accountant / Finance Manager may correct a line's date on a reviewed document. */
+  canCorrectDate?: boolean
+  onCorrectDate?: (lineNo: number, newDate: string, reason: string) => Promise<boolean | void>
 }) {
   const { doc } = props
   const expense = isExpense(doc)
@@ -322,7 +375,19 @@ export function RecordCard(props: {
                 const editing = editLine === l.lineNo
                 return (
                   <tr key={l.id}>
-                    <td style={lcell}>{fmtDate(l.transactionDate)}</td>
+                    <td style={lcell}>
+                      {fmtDate(l.transactionDate)}
+                      {props.canCorrectDate && props.onCorrectDate && (
+                        <div>
+                          <CorrectDate
+                            current={l.transactionDate}
+                            busy={props.busy}
+                            onError={props.onError}
+                            onSave={(d, r) => props.onCorrectDate!(l.lineNo, d, r)}
+                          />
+                        </div>
+                      )}
+                    </td>
                     <td style={lcell}>{'subCategoryName' in l ? l.subCategoryName : l.settlementModeName}</td>
                     <td style={{ ...lcell, fontVariantNumeric: 'tabular-nums' }}>
                       {l.originalAmount != null && (
@@ -410,7 +475,14 @@ export function RecordCard(props: {
 }
 
 /** A cash movement has no lines — a compact header + history view for the review panes. */
-export function CashRecordCard({ doc }: { doc: CashDocument }) {
+export function CashRecordCard({ doc, canCorrectDate, busy, onError, onCorrectDate }: {
+  doc: CashDocument
+  /** rev 103 — Accountant / Finance Manager may correct the movement's date once it is reviewed. */
+  canCorrectDate?: boolean
+  busy?: boolean
+  onError?: (msg: string) => void
+  onCorrectDate?: (newDate: string, reason: string) => Promise<boolean | void>
+}) {
   const inbound = doc.direction === 'IN'
   return (
     <>
@@ -433,7 +505,12 @@ export function CashRecordCard({ doc }: { doc: CashDocument }) {
           </span>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: '2px 26px' }}>
-          <Kv k="Date" v={fmtDate(doc.transactionDate)} />
+          <div>
+            <Kv k="Date" v={fmtDate(doc.transactionDate)} />
+            {canCorrectDate && onCorrectDate && (
+              <CorrectDate current={doc.transactionDate} busy={!!busy} onError={onError ?? (() => {})} onSave={onCorrectDate} />
+            )}
+          </div>
           <Kv k="Amount" v={inr(doc.amount)} />
           <Kv k="Branch" v={doc.branchCode ?? '—'} />
           <Kv k="Bank" v={doc.bankName ?? '—'} />
