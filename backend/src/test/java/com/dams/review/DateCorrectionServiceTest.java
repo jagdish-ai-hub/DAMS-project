@@ -151,7 +151,7 @@ class DateCorrectionServiceTest {
     @Test
     void receiptLine_refused_futureDate() {
         stubReceipt(receiveDoc(WorkflowStatus.APPROVED), settlementLine(WRONG, false));
-        LocalDate tomorrow = OrgTime.today().plusDays(1);
+        LocalDate tomorrow = OrgTime.today().plusDays(30);   // well past the line's own date, so only the future rule can fire
         assertThatThrownBy(() -> service.correctReceiptLineDate(R_ID, 1, tomorrow, "typo"))
             .isInstanceOf(DamsException.class).hasMessageContaining("future");
         verify(settlementLineRepo, never()).save(any());
