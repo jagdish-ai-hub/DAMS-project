@@ -97,6 +97,13 @@ accountants, plus the owner's live window into branch operations.
   override tools available to fix it. The Accountant resends it straight
   to the FM. An Accountant's own query on a fresh SUBMITTED entry is
   unchanged — that still goes to the Cashier. See plan.md rev 49.
+  **Which date a screen uses (rev 104).** Every payment/expense line has a
+  *payment date* (typed by the cashier) and an *entered* time (when it was
+  saved). Money screens — the cash drawer, day close, exports and the
+  customer **Payment timeline** — use the payment date; the timeline also
+  shows "entered <day>" when that is a different day, so a mistyped date is
+  visible. Workflow screens (review queue grouping, pending work, My Entries)
+  use the submitted / entered date.
   **Correct date (rev 103).** A cashier's wrong date (16 Dec typed for 16 Nov)
   locks with the entry once it is reviewed, and the cash day it belongs to
   may already be closed. An **Accountant or Finance Manager** can press

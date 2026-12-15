@@ -7,6 +7,14 @@
 
 ## Revision log
 
+- **rev 104 (2026-12-15)** — **Customer Payment timeline shows the payment date.** Trigger: a cash line typed 16 Dec (should be
+  16 Nov) appeared under "17 Nov" in the customer's Payment timeline but under 16 Dec in cash flow, because the timeline printed
+  the day the line was *saved* (`created_at`) while the drawer, day close and exports use the line's own `transaction_date`.
+  Rule now stated: money screens use the payment date; workflow screens (review queue grouping, pending work, My Entries) use the
+  submitted/entered date. `CustomerHistoryResponse.TimelineEntry` now carries `date` (the payment date, `LocalDate`) and
+  `enteredAt` (instant saved); both timeline screens (customer card in global search, cashier home) show the payment date with a
+  small "entered 17 Nov 2026" when the entry day differs (India time). No migration. Tests: `CustomerHistoryBranchScopeTest`
+  (timeline date), `enteredNote.test.ts`. Checked locally: API returns both fields; the screen shows "10 Jul 2026 · entered 17 Jul 2026".
 - **rev 103 (2026-12-14)** — **Correct date on a reviewed entry.** Trigger: a Jeypore receipt's ₹1,650 cash line was typed
   16 Dec instead of 16 Nov, so it was missing from the 16 Nov cash flow (day close variance +₹1,650) and would double-count on
   16 Dec. The screens cap the date at today but the server never refused a future date, and once reviewed the cashier's lines are

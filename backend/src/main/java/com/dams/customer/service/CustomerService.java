@@ -430,6 +430,7 @@ public class CustomerService {
                     desc += " - JC " + jc.getDbmId();
                 }
                 return new CustomerHistoryResponse.TimelineEntry(
+                    l.getTransactionDate(),
                     l.getCreatedAt(),
                     desc,
                     l.getLineId() != null ? l.getLineId() : "L" + l.getLineNo(),

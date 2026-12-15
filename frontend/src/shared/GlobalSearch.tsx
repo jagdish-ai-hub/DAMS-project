@@ -3,7 +3,7 @@ import { searchApi, type SearchHit } from '../api/search'
 import { aiApi, type SmartHit } from '../api/ai'
 import { customersApi, type CustomerHistory } from '../api/customers'
 import ViewReceiptsModal from '../cashier/ViewReceiptsModal'
-import { Modal, ErrorBanner, SkeletonRows, ghostBtn, inr, initials, fmtDateShort } from '../shell/ui'
+import { Modal, ErrorBanner, SkeletonRows, ghostBtn, inr, initials, fmtDateShort, enteredNote } from '../shell/ui'
 
 function apiError(err: unknown, fallback: string) {
   return (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? fallback
@@ -350,6 +350,9 @@ function CustomerDrawer({ customerId, onClose }: { customerId: number; onClose: 
                 }}>
                   <span style={{ width: 84, color: 'var(--faint)', fontSize: '0.74rem', flexShrink: 0 }}>
                     {fmtDateShort(t.date)}
+                    {enteredNote(t.date, t.enteredAt) && (
+                      <span style={{ display: 'block', fontSize: '0.62rem', color: 'var(--amber)' }}>{enteredNote(t.date, t.enteredAt)}</span>
+                    )}
                   </span>
                   <span style={{ flex: 1, minWidth: 0, color: 'var(--muted)', overflowWrap: 'anywhere' }}>
                     {t.description}{t.mode ? ` · ${t.mode}` : ''}

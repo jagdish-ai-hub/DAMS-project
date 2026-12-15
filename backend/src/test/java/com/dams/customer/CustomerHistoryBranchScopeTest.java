@@ -112,6 +112,45 @@ class CustomerHistoryBranchScopeTest {
     }
 
     @Test
+    void timeline_showsThePaymentDateTypedOnTheLine_andWhenItWasEntered() {
+        Customer customer = new Customer();
+        ReflectionTestUtils.setField(customer, "id", 1L);
+        customer.setOrgId(ORG);
+        customer.setName("Acme Transport");
+        when(customerRepo.findByIdAndOrgId(1L, ORG)).thenReturn(Optional.of(customer));
+        when(jobCardRepo.findByOrgIdAndCustomerIdOrderByCreatedAtDesc(ORG, 1L)).thenReturn(List.of(jobCard(21L, 10L)));
+        lenient().when(branchScope.allowedBranchIds()).thenReturn(Optional.of(Set.of(10L)));
+
+        com.dams.receive.entity.ReceiveDocument doc = new com.dams.receive.entity.ReceiveDocument();
+        ReflectionTestUtils.setField(doc, "id", 500L);
+        doc.setOrgId(ORG);
+        doc.setBranchId(10L);
+        doc.setJobCardId(21L);
+        doc.setWorkflowStatus(com.dams.receive.entity.WorkflowStatus.APPROVED);
+        when(receiveDocumentRepo.findByOrgIdAndJobCardIdInOrderByCreatedAtDesc(ORG, List.of(21L))).thenReturn(List.of(doc));
+
+        // typed 16 Dec by mistake, but saved on 17 Nov
+        com.dams.receive.entity.SettlementLine line = new com.dams.receive.entity.SettlementLine();
+        ReflectionTestUtils.setField(line, "id", 900L);
+        line.setOrgId(ORG);
+        line.setReceiveDocumentId(500L);
+        line.setLineNo(1);
+        line.setLineId("OOJ-NOV26-R-164-L1");
+        line.setTransactionDate(java.time.LocalDate.of(2026, 12, 16));
+        line.setSettlementModeId(1L);
+        line.setAmount(new BigDecimal("1650"));
+        line.setCreatedAt(java.time.Instant.parse("2026-11-17T06:00:24Z"));
+        when(settlementLineRepo.findByOrgIdAndReceiveDocumentIdInOrderByLineNoAsc(ORG, List.of(500L)))
+            .thenReturn(List.of(line));
+
+        CustomerHistoryResponse history = service.history(1L);
+
+        assertThat(history.timeline()).hasSize(1);
+        assertThat(history.timeline().get(0).date()).isEqualTo(java.time.LocalDate.of(2026, 12, 16));
+        assertThat(history.timeline().get(0).enteredAt()).isEqualTo(java.time.Instant.parse("2026-11-17T06:00:24Z"));
+    }
+
+    @Test
     void expenses_showsOnlyOwnBranchJobCards_withTheLineSumAsAmount() {
         Customer customer = new Customer();
         ReflectionTestUtils.setField(customer, "id", 1L);

@@ -47,8 +47,14 @@ public record CustomerHistoryResponse(
         Instant createdAt
     ) {}
 
+    /**
+     * One payment line. {@code date} is the <b>payment date</b> the cashier typed on the line — the same
+     * date the cash drawer, day close and exports use (rev 104). {@code enteredAt} is when the line
+     * was saved, so a wrongly typed payment date is visible next to the real entry day.
+     */
     public record TimelineEntry(
-        Instant date,
+        java.time.LocalDate date,
+        Instant enteredAt,
         String description,
         String lineId,
         String mode,
