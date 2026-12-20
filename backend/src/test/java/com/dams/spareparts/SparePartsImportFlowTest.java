@@ -248,6 +248,36 @@ class SparePartsImportFlowTest {
             .isInstanceOf(DamsException.class).hasMessageContaining("PART ID");
     }
 
+    @Test
+    void anUnexpectedFailure_whileChecking_isShownAsAReadableReason_notAsAnUnexpectedError() {
+        login(MANAGER, Role.INVENTORY_MANAGER, OOJ, OOB, OOR);
+        com.dams.spareparts.service.PartCodes broken = mock(com.dams.spareparts.service.PartCodes.class);
+        when(broken.resolve(anyLong(), org.mockito.ArgumentMatchers.anyCollection())).thenThrow(new IllegalStateException("boom while looking up parts"));
+        ReflectionTestUtils.setField(importService, "partCodes", broken);
+
+        assertThatThrownBy(() -> importService.preview(ownersFile(), ImportMode.ADD))
+            .isInstanceOf(DamsException.class)
+            .hasMessageContaining("while checking it")
+            .hasMessageContaining("IllegalStateException: boom while looking up parts")
+            .hasMessageContaining("reference");
+    }
+
+    @Test
+    void anUnexpectedFailure_whilePosting_isShownAsAReadableReason_andNothingIsPosted() {
+        login(MANAGER, Role.INVENTORY_MANAGER, OOJ, OOB, OOR);
+        ImportPreview preview = importService.preview(ownersFile(), ImportMode.ADD);
+        List<ImportRowIn> rows = preview.rows().stream().filter(r -> r.error() == null).map(r -> new ImportRowIn(r.rowNumber(), r.branchCode(),
+            r.partCode(), r.description(), r.bin(), r.quantity(), r.unitPrice(), r.billedQty(), r.jobCard())).toList();
+        com.dams.spareparts.service.PartCodes broken = mock(com.dams.spareparts.service.PartCodes.class);
+        when(broken.resolve(anyLong(), org.mockito.ArgumentMatchers.anyCollection())).thenThrow(new NullPointerException("no part"));
+        ReflectionTestUtils.setField(importService, "partCodes", broken);
+
+        assertThatThrownBy(() -> importService.confirm(new ImportConfirm("Spare parts.xlsx", ImportMode.ADD, rows)))
+            .isInstanceOf(DamsException.class)
+            .hasMessageContaining("while posting it")
+            .hasMessageContaining("NullPointerException");
+    }
+
     // --- fixtures ---
 
     private ImportResult confirm(ImportMode mode) {

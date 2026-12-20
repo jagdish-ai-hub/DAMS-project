@@ -7,6 +7,14 @@
 
 ## Revision log
 
+- **rev 105 (2026-12-20)** — **Spare Parts upload shows the real reason.** Trigger: on the live site "Check the file" on a one-row
+  stock sheet returned "An unexpected error occurred — check logs for requestId …". The same file previews correctly on a local run
+  (new part and existing part, Add and Set modes), the database log is clean, and no handled refusal applies, so the cause is a
+  server-side exception that could not be read from the screen. `SparePartsImportService.preview` and `confirm` now catch any
+  unplanned exception, log it in full with the request id, and return a 400 that names the step ("while checking / posting it"), the
+  exception and its message, and the request id. Planned refusals (`DamsException`), database-constraint and access-denied errors
+  pass through unchanged; a failed confirm still rolls the whole upload back. Tests: two cases in `SparePartsImportFlowTest`.
+  This change finds the cause; it does not by itself fix it.
 - **rev 104 (2026-12-15)** — **Customer Payment timeline shows the payment date.** Trigger: a cash line typed 16 Dec (should be
   16 Nov) appeared under "17 Nov" in the customer's Payment timeline but under 16 Dec in cash flow, because the timeline printed
   the day the line was *saved* (`created_at`) while the drawer, day close and exports use the line's own `transaction_date`.

@@ -87,9 +87,13 @@ public class SparePartsImportService {
         Caller caller = access.requireViewer();
         access.requirePermission(caller, SparePermission.UPLOAD_ADD);
 
-        List<ImportRowIn> rows = readFile(file);
-        List<ImportRowOut> checked = validate(caller, rows, mode);
-        return summarize(file.getOriginalFilename(), mode, checked);
+        try {
+            List<ImportRowIn> rows = readFile(file);
+            List<ImportRowOut> checked = validate(caller, rows, mode);
+            return summarize(file.getOriginalFilename(), mode, checked);
+        } catch (RuntimeException e) {
+            throw explained("checking", file.getOriginalFilename(), e);
+        }
     }
 
     // --- step 2: confirm ---
@@ -98,6 +102,15 @@ public class SparePartsImportService {
     public ImportResult confirm(ImportConfirm request) {
         Caller caller = access.requireViewer();
         access.requirePermission(caller, SparePermission.UPLOAD_ADD);
+        try {
+            return doConfirm(caller, request);
+        } catch (RuntimeException e) {
+            // A thrown exception still rolls the whole upload back — nothing is half-posted.
+            throw explained("posting", request.fileName(), e);
+        }
+    }
+
+    private ImportResult doConfirm(Caller caller, ImportConfirm request) {
         if (request.rows().size() > MAX_ROWS) {
             throw DamsException.badRequest("One upload can hold up to " + MAX_ROWS + " rows; this one has " + request.rows().size());
         }
@@ -151,6 +164,24 @@ public class SparePartsImportService {
             caller.orgId(), header.getId(), request.fileName(), request.mode(), checked.size(), good.size(), bad.size(),
             newParts, caller.userId());
         return new ImportResult(header.getId(), good.size(), bad.size(), newParts, bad);
+    }
+
+    /**
+     * rev 105 — an exception we did not plan for must not reach the screen as "An unexpected error occurred":
+     * the person uploading can then not tell a bad file from a server fault. Planned refusals (DamsException)
+     * and the database-constraint message pass through untouched; anything else is logged in full (with the
+     * request id) and shown as a short, readable reason plus that id.
+     */
+    private static RuntimeException explained(String step, String fileName, RuntimeException e) {
+        if (e instanceof DamsException || e instanceof org.springframework.dao.DataIntegrityViolationException
+            || e instanceof org.springframework.security.access.AccessDeniedException) {
+            return e;
+        }
+        String requestId = org.slf4j.MDC.get(com.dams.common.filter.RequestIdFilter.MDC_KEY);
+        log.error("Spare Parts import failed while {} '{}' (requestId {})", step, fileName, requestId, e);
+        String reason = e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + truncate(e.getMessage().replaceAll("\\s+", " "), 180));
+        return DamsException.badRequest("The file could not be processed while " + step + " it — " + reason
+            + ". Please send this line to support (reference " + requestId + ").");
     }
 
     // --- reading the file ---
