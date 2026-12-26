@@ -7,6 +7,11 @@
 
 ## Revision log
 
+- **rev 108 (2026-12-26)** — **Spare Parts Excel upload never reached the server.** `previewImport` posted `FormData` without
+  overriding the axios client's default `Content-Type: application/json`, so axios serialised the form to JSON
+  (`{"file":{},...}`) and dropped the file. Fixed with the same `multipart/form-data` header every other upload sends;
+  `api/spareParts.upload.test.ts` asserts what reaches the adapter. Frontend only; no API or schema change.
+
 - **rev 107 (2026-12-26)** — **Receipt auto-fill from an invoice PDF (trial, behind a feature flag).** Owner request: upload
   and auto-fill the receipt, with a popup to confirm and edit first, the existing customer fetched or a new one offered.
   *Flag:* `organization.receipt_autofill_enabled`, off by default, Super Admin switch; `V56` turns it on for the demo

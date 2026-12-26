@@ -318,7 +318,10 @@ export const sparePartsApi = {
     const form = new FormData()
     form.append('file', file)
     form.append('mode', mode)
-    return api.post<ImportPreview>(`${BASE}/imports/preview`, form)
+    // override the axios JSON default, or axios sends the form as JSON and the file is lost
+    return api.post<ImportPreview>(`${BASE}/imports/preview`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
   },
 
   confirmImport(fileName: string, mode: ImportMode, rows: ImportRowIn[]) {
