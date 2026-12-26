@@ -15,7 +15,10 @@ import com.dams.spareparts.entity.InvMovement;
 import com.dams.spareparts.entity.InvPart;
 import com.dams.spareparts.entity.InvStock;
 import com.dams.spareparts.entity.MovementType;
+import com.dams.spareparts.entity.PartType;
+import com.dams.spareparts.entity.StockLine;
 import com.dams.spareparts.entity.SparePermission;
+import com.dams.spareparts.repository.InvFloatIssueRepository;
 import com.dams.spareparts.repository.InvJobCardLookupRepository;
 import com.dams.spareparts.repository.InvMovementRepository;
 import com.dams.spareparts.repository.InvPartRepository;
@@ -66,6 +69,7 @@ public class SparePartsStockService {
     private final InvJobCardLookupRepository jobCardLookup;
     private final StockLedgerService ledger;
     private final PartCodes partCodes;
+    private final InvFloatIssueRepository floatRepo;
 
     public SparePartsStockService(SparePartsAccess access,
                                   BranchRepository branchRepo,
@@ -76,7 +80,9 @@ public class SparePartsStockService {
                                   InvTransferRepository transferRepo,
                                   InvJobCardLookupRepository jobCardLookup,
                                   StockLedgerService ledger,
-                                  PartCodes partCodes) {
+                                  PartCodes partCodes,
+                                  InvFloatIssueRepository floatRepo) {
+        this.floatRepo = floatRepo;
         this.partCodes = partCodes;
         this.access = access;
         this.branchRepo = branchRepo;
@@ -93,10 +99,11 @@ public class SparePartsStockService {
 
     /**
      * Parts matching the text, each with its quantity in every branch that holds it. {@code branchId} keeps only
-     * parts that branch holds; {@code inStockOnly} drops parts nobody holds.
+     * parts that branch holds; {@code inStockOnly} drops parts nobody holds. {@code type} (rev 106) looks only at that
+     * type's lines: the quantities shown are of that type, and parts with none of it are dropped.
      */
     @Transactional(readOnly = true)
-    public StockPage search(String q, Long branchId, boolean inStockOnly) {
+    public StockPage search(String q, Long branchId, boolean inStockOnly, PartType type) {
         Caller caller = access.requireViewer();
         Long orgId = caller.orgId();
 
@@ -113,9 +120,19 @@ public class SparePartsStockService {
             inTransit.put((Long) row[0], ((Number) row[1]).intValue());
         }
 
+        Map<Long, Integer> floatOut = new HashMap<>();
+        for (var open : floatRepo.findOpen(orgId)) {
+            floatOut.merge(open.getPartId(), open.outstanding(), Integer::sum);
+        }
+
         List<StockRow> rows = new ArrayList<>();
         for (InvPart part : parts) {
-            List<InvStock> stock = stockByPart.getOrDefault(part.getId(), List.of());
+            List<InvStock> stock = stockByPart.getOrDefault(part.getId(), List.of()).stream()
+                .filter(x -> type == null || x.getPartType() == type)
+                .toList();
+            if (type != null && stock.stream().noneMatch(x -> x.getQuantity() > 0)) {
+                continue;
+            }
             int total = stock.stream().mapToInt(InvStock::getQuantity).sum();
             if (inStockOnly && total == 0) {
                 continue;
@@ -124,13 +141,14 @@ public class SparePartsStockService {
                 continue;
             }
             List<StockCell> cells = stock.stream()
-                .sorted(Comparator.comparing(InvStock::getBranchId))
-                .map(s -> new StockCell(s.getBranchId(), s.getQuantity(), s.getBin()))
+                .sorted(Comparator.comparing(InvStock::getBranchId).thenComparing(InvStock::getPartType).thenComparing(InvStock::getQuality))
+                .map(s -> new StockCell(s.getBranchId(), s.getQuantity(), s.getBin(), s.getPartType(), s.getQuality()))
                 .toList();
             BigDecimal price = part.getUnitPrice();
             BigDecimal value = price == null ? BigDecimal.ZERO : price.multiply(BigDecimal.valueOf(total));
             rows.add(new StockRow(part.getId(), part.getPartCode(), part.getDescription(), price, cells, total,
-                inTransit.getOrDefault(part.getId(), 0), value, earlier.getOrDefault(part.getId(), List.of())));
+                inTransit.getOrDefault(part.getId(), 0), value, earlier.getOrDefault(part.getId(), List.of()),
+                floatOut.getOrDefault(part.getId(), 0)));
         }
         return new StockPage(rows, truncated);
     }
@@ -184,7 +202,7 @@ public class SparePartsStockService {
                 m.getPartId(), part == null ? "#" + m.getPartId() : part.getPartCode(), part == null ? "" : part.getDescription(),
                 m.getMovementType(), m.getQtyChange(), m.getQtyAfter(), m.getReference(), m.getVehicleNo(), m.getNote(),
                 m.getCreatedBy() == null ? "System" : userNames.getOrDefault(m.getCreatedBy(), "User #" + m.getCreatedBy()),
-                m.getActingRole()));
+                m.getActingRole(), m.getPartType(), m.getQuality()));
         }
         return out;
     }
@@ -206,6 +224,8 @@ public class SparePartsStockService {
             throw DamsException.badRequest("Price cannot be below zero");
         }
 
+        StockLine line = StockLine.of(request.partType(), request.quality());
+
         InvPart part = partCodes.resolveOne(caller.orgId(), code);   // an earlier ID finds the same part
         if (part == null) {
             part = new InvPart();
@@ -219,26 +239,27 @@ public class SparePartsStockService {
         part = partRepo.save(part);
 
         StockLedgerService.Posted posted = ledger.post(new StockLedgerService.Posting(
-            caller.orgId(), branch.getId(), part.getId(), MovementType.MANUAL_ADD,
+            caller.orgId(), branch.getId(), part.getId(), line, MovementType.MANUAL_ADD,
             request.quantity(), null, request.bin(), null, null, "Added by hand", null, null, caller.userId()));
         log.info("Part added by hand: orgId={} branchId={} partId={} code={} quantity={} userId={}",
             caller.orgId(), branch.getId(), part.getId(), code, request.quantity(), caller.userId());
         return new ActionResult(part.getId(), posted.after(), posted.movementId());
     }
 
-    /** Sets a quantity to what was really counted. The reason is mandatory; the old number stays in the ledger. */
+    /** Sets one line's quantity to what was really counted. The reason is mandatory; the old number stays in the ledger. */
     @Transactional
     public ActionResult correct(CorrectRequest request) {
         Caller caller = access.requireViewer();
         access.require(caller, SparePermission.CORRECT_QTY, request.branchId());
         Branch branch = requireActiveBranch(caller.orgId(), request.branchId());
         InvPart part = requirePart(caller.orgId(), request.partId());
+        StockLine line = StockLine.of(request.partType(), request.quality());
 
         StockLedgerService.Posted posted = ledger.post(new StockLedgerService.Posting(
-            caller.orgId(), branch.getId(), part.getId(), MovementType.CORRECTION,
+            caller.orgId(), branch.getId(), part.getId(), line, MovementType.CORRECTION,
             null, request.newQuantity(), null, null, null, request.reason().trim(), null, null, caller.userId()));
         if (posted.movementId() == null) {
-            throw DamsException.badRequest(branch.getCode() + " already holds " + posted.after() + " of " + part.getPartCode());
+            throw DamsException.badRequest(branch.getCode() + " already holds " + posted.after() + " of " + part.getPartCode() + line.suffix());
         }
         return new ActionResult(part.getId(), posted.after(), posted.movementId());
     }
@@ -252,18 +273,21 @@ public class SparePartsStockService {
     public ActionResult bill(BillRequest request) {
         Caller caller = access.requireViewer();
         access.require(caller, SparePermission.BILL_PART, request.branchId());
-        return post(caller, request.branchId(), request.partId(), request.quantity(), request.jobCardNo(),
-            request.vehicleNo(), request.note(), null);
+        return post(caller, request.branchId(), request.partId(), StockLine.of(request.partType(), request.quality()),
+            request.quantity(), request.jobCardNo(), request.vehicleNo(), request.note(), null);
     }
 
     /**
      * The shared billing step (a normal bill, or a use made from a received branch request). The CALLER has already
      * checked the BILL_PART permission at {@code branchId}. {@code transferId} links the ledger row to the request.
      */
-    ActionResult post(Caller caller, Long branchId, Long partId, int quantity, String jobCardRaw, String vehicleRaw,
-                      String note, Long transferId) {
+    ActionResult post(Caller caller, Long branchId, Long partId, StockLine line, int quantity, String jobCardRaw,
+                      String vehicleRaw, String note, Long transferId) {
         Branch branch = requireActiveBranch(caller.orgId(), branchId);
         InvPart part = requirePart(caller.orgId(), partId);
+        if (!line.type().sellable()) {
+            throw DamsException.conflict("Float parts cannot be sold or billed to a job card. Issue them from the Float tab and take them back.");
+        }
 
         String jobCard = SparePartsText.cleanNumberText(jobCardRaw);
         if (jobCard.isEmpty()) {
@@ -273,16 +297,15 @@ public class SparePartsStockService {
             throw DamsException.conflict("Job card " + jobCard + " is a claim job card in DAMS. Local spare parts can only be billed to non-claim jobs.");
         }
 
-        int held = stockRepo.findByOrgIdAndBranchIdAndPartId(caller.orgId(), branch.getId(), part.getId())
-            .map(InvStock::getQuantity).orElse(0);
+        int held = held(caller.orgId(), branch.getId(), part.getId(), line);
         if (held < quantity) {
             throw DamsException.badRequest(branch.getCode() + " holds " + held + " of " + part.getPartCode()
-                + " (" + part.getDescription() + "), so " + quantity + " cannot be billed");
+                + " (" + part.getDescription() + ")" + line.suffix() + ", so " + quantity + " cannot be billed");
         }
 
         String vehicle = SparePartsText.normalizeVehicleNo(vehicleRaw);
         StockLedgerService.Posted posted = ledger.post(new StockLedgerService.Posting(
-            caller.orgId(), branch.getId(), part.getId(), MovementType.BILLED,
+            caller.orgId(), branch.getId(), part.getId(), line, MovementType.BILLED,
             -quantity, null, null, jobCard, vehicle.isEmpty() ? null : vehicle,
             note == null || note.isBlank() ? null : note.trim(), null, transferId, caller.userId()));
         return new ActionResult(part.getId(), posted.after(), posted.movementId());
@@ -305,10 +328,11 @@ public class SparePartsStockService {
             .stream().collect(Collectors.toMap(InvPart::getId, p -> p));
 
         stock.sort(Comparator.comparing((InvStock s) -> branchCodes.getOrDefault(s.getBranchId(), ""))
-            .thenComparing(s -> parts.get(s.getPartId()) == null ? "" : parts.get(s.getPartId()).getPartCode()));
+            .thenComparing(s -> parts.get(s.getPartId()) == null ? "" : parts.get(s.getPartId()).getPartCode())
+            .thenComparing(InvStock::getPartType).thenComparing(InvStock::getQuality));
 
         StringBuilder csv = new StringBuilder("﻿");   // BOM so Excel reads UTF-8
-        csv.append("SL NO,BRANCH,PART ID,PART DESCRIPTION,STORAGE BIN,PRICE PER UNIT,CLOSING QTY,TOTAL PRICE\r\n");
+        csv.append("SL NO,BRANCH,PART ID,PART DESCRIPTION,TYPE,QUALITY,STORAGE BIN,PRICE PER UNIT,CLOSING QTY,TOTAL PRICE\r\n");
         int serial = 0;
         for (InvStock s : stock) {
             InvPart p = parts.get(s.getPartId());
@@ -320,6 +344,8 @@ public class SparePartsStockService {
                 .append(cell(branchCodes.get(s.getBranchId()))).append(',')
                 .append(cell(p.getPartCode())).append(',')
                 .append(cell(p.getDescription())).append(',')
+                .append(cell(s.getPartType().label())).append(',')
+                .append(cell(s.getQuality().label())).append(',')
                 .append(cell(s.getBin())).append(',')
                 .append(price == null ? "" : price.toPlainString()).append(',')
                 .append(s.getQuantity()).append(',')
@@ -349,7 +375,13 @@ public class SparePartsStockService {
 
     // --- helpers ---
 
-    private Branch requireActiveBranch(Long orgId, Long branchId) {
+    /** What the branch holds on one line (0 when it never held the part that way). */
+    int held(Long orgId, Long branchId, Long partId, StockLine line) {
+        return stockRepo.findByOrgIdAndBranchIdAndPartIdAndPartTypeAndQuality(orgId, branchId, partId, line.type(), line.quality())
+            .map(InvStock::getQuantity).orElse(0);
+    }
+
+    Branch requireActiveBranch(Long orgId, Long branchId) {
         Branch branch = branchRepo.findByIdAndOrgId(branchId, orgId)
             .orElseThrow(() -> DamsException.notFound("Branch", branchId));
         if (!branch.isActive()) {
@@ -358,7 +390,7 @@ public class SparePartsStockService {
         return branch;
     }
 
-    private InvPart requirePart(Long orgId, Long partId) {
+    InvPart requirePart(Long orgId, Long partId) {
         return partRepo.findByIdAndOrgId(partId, orgId).orElseThrow(() -> DamsException.notFound("Part", partId));
     }
 }

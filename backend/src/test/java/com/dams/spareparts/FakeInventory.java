@@ -1,6 +1,11 @@
 package com.dams.spareparts;
 
+import com.dams.spareparts.entity.InvBinChange;
+import com.dams.spareparts.entity.InvFloatIssue;
 import com.dams.spareparts.entity.InvImport;
+import com.dams.spareparts.entity.PartQuality;
+import com.dams.spareparts.entity.PartType;
+import com.dams.spareparts.entity.StockLine;
 import com.dams.spareparts.entity.InvMovement;
 import com.dams.spareparts.entity.InvPart;
 import com.dams.spareparts.entity.InvPartCodeHistory;
@@ -10,6 +15,8 @@ import com.dams.spareparts.entity.MovementType;
 import com.dams.spareparts.entity.InvStock;
 import com.dams.spareparts.entity.InvTransfer;
 import com.dams.spareparts.entity.TransferStatus;
+import com.dams.spareparts.repository.InvBinChangeRepository;
+import com.dams.spareparts.repository.InvFloatIssueRepository;
 import com.dams.spareparts.repository.InvImportRepository;
 import com.dams.spareparts.repository.InvMovementRepository;
 import com.dams.spareparts.repository.InvPartCodeHistoryRepository;
@@ -56,6 +63,8 @@ final class FakeInventory {
     final List<InvPartCodeHistory> codeHistory = new ArrayList<>();
     final List<InvTransferCost> costs = new ArrayList<>();
     final List<InvTransferEvent> events = new ArrayList<>();
+    final List<InvFloatIssue> floats = new ArrayList<>();
+    final List<InvBinChange> binChanges = new ArrayList<>();
 
     final InvStockRepository stockRepo = mock(InvStockRepository.class);
     final InvMovementRepository movementRepo = mock(InvMovementRepository.class);
@@ -65,15 +74,19 @@ final class FakeInventory {
     final InvPartCodeHistoryRepository historyRepo = mock(InvPartCodeHistoryRepository.class);
     final InvTransferCostRepository costRepo = mock(InvTransferCostRepository.class);
     final InvTransferEventRepository eventRepo = mock(InvTransferEventRepository.class);
+    final InvFloatIssueRepository floatRepo = mock(InvFloatIssueRepository.class);
+    final InvBinChangeRepository binRepo = mock(InvBinChangeRepository.class);
     final PartCodes partCodes = new PartCodes(partRepo, historyRepo);
 
     private long nextId = 100;
 
     @SuppressWarnings("unchecked")
     FakeInventory() {
-        // stock
-        when(stockRepo.insertIfAbsent(anyLong(), anyLong(), anyLong())).thenAnswer(inv -> {
-            String key = key(inv.getArgument(1), inv.getArgument(2));
+        // stock: one entry per line (branch, part, type, quality)
+        when(stockRepo.insertIfAbsent(anyLong(), anyLong(), anyLong(), anyString(), anyString())).thenAnswer(inv -> {
+            PartType type = PartType.valueOf(inv.getArgument(3));
+            PartQuality quality = PartQuality.valueOf(inv.getArgument(4));
+            String key = key(inv.getArgument(1), inv.getArgument(2), type, quality);
             if (stock.containsKey(key)) {
                 return 0;
             }
@@ -82,19 +95,46 @@ final class FakeInventory {
             s.setOrgId(inv.getArgument(0));
             ReflectionTestUtils.setField(s, "branchId", inv.getArgument(1));
             ReflectionTestUtils.setField(s, "partId", inv.getArgument(2));
+            s.setLine(new StockLine(type, quality));
             stock.put(key, s);
             return 1;
         });
-        when(stockRepo.findLocked(anyLong(), anyLong(), anyLong()))
-            .thenAnswer(inv -> Optional.ofNullable(stock.get(key(inv.getArgument(1), inv.getArgument(2)))));
-        when(stockRepo.findByOrgIdAndBranchIdAndPartId(anyLong(), anyLong(), anyLong()))
-            .thenAnswer(inv -> Optional.ofNullable(stock.get(key(inv.getArgument(1), inv.getArgument(2)))));
+        when(stockRepo.findLocked(anyLong(), anyLong(), anyLong(), any(PartType.class), any(PartQuality.class))).thenAnswer(inv ->
+            Optional.ofNullable(stock.get(key(inv.getArgument(1), inv.getArgument(2), inv.getArgument(3), inv.getArgument(4)))));
+        when(stockRepo.findByOrgIdAndBranchIdAndPartIdAndPartTypeAndQuality(anyLong(), anyLong(), anyLong(), any(PartType.class),
+            any(PartQuality.class))).thenAnswer(inv ->
+            Optional.ofNullable(stock.get(key(inv.getArgument(1), inv.getArgument(2), inv.getArgument(3), inv.getArgument(4)))));
         when(stockRepo.findByOrgIdAndPartIdIn(anyLong(), anyCollection())).thenAnswer(inv -> {
             java.util.Collection<Long> ids = inv.getArgument(1);
             return stock.values().stream().filter(s -> ids.contains(s.getPartId())).collect(Collectors.toList());
         });
         when(stockRepo.findByOrgId(anyLong())).thenAnswer(inv -> new ArrayList<>(stock.values()));
         when(stockRepo.save(any(InvStock.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // float parts and bin changes
+        when(floatRepo.save(any(InvFloatIssue.class))).thenAnswer(inv -> {
+            InvFloatIssue f = inv.getArgument(0);
+            if (f.getId() == null) {
+                ReflectionTestUtils.setField(f, "id", nextId++);
+                floats.add(f);
+            }
+            return f;
+        });
+        when(floatRepo.findLocked(anyLong(), anyLong())).thenAnswer(inv ->
+            floats.stream().filter(f -> f.getId().equals(inv.<Long>getArgument(0))).findFirst());
+        when(floatRepo.findOpen(anyLong())).thenAnswer(inv ->
+            floats.stream().filter(f -> f.outstanding() > 0).collect(Collectors.toList()));
+        when(floatRepo.findByOrgIdOrderByIdDesc(anyLong(), any(Pageable.class))).thenAnswer(inv ->
+            floats.stream().sorted(Comparator.comparing(InvFloatIssue::getId).reversed()).collect(Collectors.toList()));
+        when(binRepo.save(any(InvBinChange.class))).thenAnswer(inv -> {
+            InvBinChange c = inv.getArgument(0);
+            ReflectionTestUtils.setField(c, "id", nextId++);
+            binChanges.add(c);
+            return c;
+        });
+        when(binRepo.findByOrgIdAndPartIdOrderByIdDesc(anyLong(), anyLong())).thenAnswer(inv ->
+            binChanges.stream().filter(c -> c.getPartId().equals(inv.<Long>getArgument(1)))
+                .sorted(Comparator.comparing(InvBinChange::getId).reversed()).collect(Collectors.toList()));
 
         // ledger
         when(movementRepo.save(any(InvMovement.class))).thenAnswer(inv -> {
@@ -228,26 +268,29 @@ final class FakeInventory {
         });
     }
 
-    static String key(Object branchId, Object partId) {
-        return branchId + "|" + partId;
+    static String key(Object branchId, Object partId, Object type, Object quality) {
+        return branchId + "|" + partId + "|" + type + "|" + quality;
     }
 
+    /** The branch's quantity of a part, over every type and quality. */
     int quantity(long branchId, long partId) {
-        InvStock s = stock.get(key(branchId, partId));
+        return stock.values().stream().filter(s -> s.getBranchId() == branchId && s.getPartId() == partId)
+            .mapToInt(InvStock::getQuantity).sum();
+    }
+
+    /** One line's quantity. */
+    int quantity(long branchId, long partId, PartType type, PartQuality quality) {
+        InvStock s = stock.get(key(branchId, partId, type, quality));
         return s == null ? 0 : s.getQuantity();
     }
 
-    long ledgerSum(long branchId, long partId) {
-        return ledger.stream().filter(m -> m.getBranchId() == branchId && m.getPartId() == partId)
-            .mapToLong(InvMovement::getQtyChange).sum();
-    }
-
-    /** The module's core promise: for every branch + part, quantity == sum of its ledger rows (and never below zero). */
+    /** The module's core promise: for every stock line, quantity == sum of its ledger rows (and never below zero). */
     void assertLedgerAddsUp() {
         for (InvStock s : stock.values()) {
-            long sum = ledgerSum(s.getBranchId(), s.getPartId());
+            long sum = ledger.stream().filter(m -> m.getBranchId().equals(s.getBranchId()) && m.getPartId().equals(s.getPartId())
+                && m.getPartType() == s.getPartType() && m.getQuality() == s.getQuality()).mapToLong(InvMovement::getQtyChange).sum();
             if (sum != s.getQuantity() || s.getQuantity() < 0) {
-                throw new AssertionError("Branch " + s.getBranchId() + " part " + s.getPartId() + ": quantity "
+                throw new AssertionError("Branch " + s.getBranchId() + " part " + s.getPartId() + " " + s.line().label() + ": quantity "
                     + s.getQuantity() + " but the ledger sums to " + sum);
             }
         }

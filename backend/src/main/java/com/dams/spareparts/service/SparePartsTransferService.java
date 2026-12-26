@@ -14,7 +14,6 @@ import com.dams.spareparts.dto.SparePartsDtos.TransferEventRow;
 import com.dams.spareparts.dto.SparePartsDtos.TransferRow;
 import com.dams.spareparts.dto.SparePartsDtos.TransferUse;
 import com.dams.spareparts.entity.InvPart;
-import com.dams.spareparts.entity.InvStock;
 import com.dams.spareparts.entity.InvMovement;
 import com.dams.spareparts.entity.InvTransfer;
 import com.dams.spareparts.entity.InvTransferCost;
@@ -22,10 +21,10 @@ import com.dams.spareparts.entity.InvTransferEvent;
 import com.dams.spareparts.entity.TransferEventType;
 import com.dams.spareparts.entity.MovementType;
 import com.dams.spareparts.entity.SparePermission;
+import com.dams.spareparts.entity.StockLine;
 import com.dams.spareparts.entity.TransferStatus;
 import com.dams.spareparts.repository.InvPartRepository;
 import com.dams.spareparts.repository.InvMovementRepository;
-import com.dams.spareparts.repository.InvStockRepository;
 import com.dams.spareparts.repository.InvTransferCostRepository;
 import com.dams.spareparts.repository.InvTransferEventRepository;
 import com.dams.spareparts.repository.InvTransferRepository;
@@ -65,7 +64,6 @@ public class SparePartsTransferService {
     private final BranchRepository branchRepo;
     private final AppUserRepository userRepo;
     private final InvPartRepository partRepo;
-    private final InvStockRepository stockRepo;
     private final InvTransferRepository transferRepo;
     private final StockLedgerService ledger;
     private final InvMovementRepository movementRepo;
@@ -78,7 +76,6 @@ public class SparePartsTransferService {
                                      BranchRepository branchRepo,
                                      AppUserRepository userRepo,
                                      InvPartRepository partRepo,
-                                     InvStockRepository stockRepo,
                                      InvTransferRepository transferRepo,
                                      StockLedgerService ledger,
                                      InvMovementRepository movementRepo,
@@ -95,7 +92,6 @@ public class SparePartsTransferService {
         this.branchRepo = branchRepo;
         this.userRepo = userRepo;
         this.partRepo = partRepo;
-        this.stockRepo = stockRepo;
         this.transferRepo = transferRepo;
         this.ledger = ledger;
     }
@@ -124,11 +120,11 @@ public class SparePartsTransferService {
         InvPart part = partRepo.findByIdAndOrgId(request.partId(), caller.orgId())
             .orElseThrow(() -> DamsException.notFound("Part", request.partId()));
 
-        int held = stockRepo.findByOrgIdAndBranchIdAndPartId(caller.orgId(), from.getId(), part.getId())
-            .map(InvStock::getQuantity).orElse(0);
+        StockLine line = StockLine.of(request.partType(), request.quality());
+        int held = stockService.held(caller.orgId(), from.getId(), part.getId(), line);
         if (held < request.quantity()) {
             throw DamsException.badRequest(from.getCode() + " holds " + held + " of " + part.getPartCode()
-                + " (" + part.getDescription() + "), so " + request.quantity() + " cannot be requested");
+                + " (" + part.getDescription() + ")" + line.suffix() + ", so " + request.quantity() + " cannot be requested");
         }
 
         InvTransfer t = new InvTransfer();
@@ -136,6 +132,7 @@ public class SparePartsTransferService {
         t.setFromBranchId(from.getId());
         t.setToBranchId(to.getId());
         t.setPartId(part.getId());
+        t.setLine(line);
         t.setQtyRequested(request.quantity());
         String jobCard = SparePartsText.cleanNumberText(request.jobCardNo());
         t.setJobCardNo(jobCard.isEmpty() ? null : jobCard);
@@ -163,14 +160,13 @@ public class SparePartsTransferService {
         InvPart part = partRepo.findByIdAndOrgId(t.getPartId(), caller.orgId())
             .orElseThrow(() -> DamsException.notFound("Part", t.getPartId()));
         Branch from = requireBranch(caller.orgId(), t.getFromBranchId());
-        int held = stockRepo.findByOrgIdAndBranchIdAndPartId(caller.orgId(), from.getId(), part.getId())
-            .map(InvStock::getQuantity).orElse(0);
+        int held = stockService.held(caller.orgId(), from.getId(), part.getId(), t.line());
         if (held < qty) {
             throw DamsException.badRequest(from.getCode() + " now holds " + held + " of " + part.getPartCode()
-                + ", so " + qty + " cannot be sent");
+                + t.line().suffix() + ", so " + qty + " cannot be sent");
         }
 
-        ledger.post(new StockLedgerService.Posting(caller.orgId(), from.getId(), part.getId(), MovementType.TRANSFER_OUT,
+        ledger.post(new StockLedgerService.Posting(caller.orgId(), from.getId(), part.getId(), t.line(), MovementType.TRANSFER_OUT,
             -qty, null, null, t.requestNo(), null, "Sent to the requesting branch", null, t.getId(), caller.userId()));
 
         t.setStatus(TransferStatus.SENT);
@@ -190,7 +186,7 @@ public class SparePartsTransferService {
         requireStatus(t, TransferStatus.SENT, "received");
         access.require(caller, SparePermission.SEND_RECEIVE, t.getToBranchId());
 
-        ledger.post(new StockLedgerService.Posting(caller.orgId(), t.getToBranchId(), t.getPartId(), MovementType.TRANSFER_IN,
+        ledger.post(new StockLedgerService.Posting(caller.orgId(), t.getToBranchId(), t.getPartId(), t.line(), MovementType.TRANSFER_IN,
             t.getQtySent(), null, null, t.requestNo(), null, "Received from the supplying branch", null, t.getId(), caller.userId()));
 
         t.setStatus(TransferStatus.RECEIVED);
@@ -301,11 +297,10 @@ public class SparePartsTransferService {
             if (newQty != t.getQtyRequested()) {
                 changes.add("Quantity " + t.getQtyRequested() + " → " + newQty);
             }
-            int held = stockRepo.findByOrgIdAndBranchIdAndPartId(caller.orgId(), newFrom, part.getId())
-                .map(InvStock::getQuantity).orElse(0);
+            int held = stockService.held(caller.orgId(), newFrom, part.getId(), t.line());
             if (held < newQty) {
                 throw DamsException.badRequest(codes.getOrDefault(newFrom, "#" + newFrom) + " holds " + held + " of "
-                    + part.getPartCode() + " (" + part.getDescription() + "), so " + newQty + " cannot be requested");
+                    + part.getPartCode() + " (" + part.getDescription() + ")" + t.line().suffix() + ", so " + newQty + " cannot be requested");
             }
             if (!Objects.equals(newJobCard, t.getJobCardNo())) {
                 changes.add("Job card " + dash(t.getJobCardNo()) + " → " + dash(newJobCard));
@@ -394,7 +389,7 @@ public class SparePartsTransferService {
             jobCard = t.getJobCardNo() == null ? "" : t.getJobCardNo();
         }
         String note = "Used from request " + t.requestNo() + (request.note() == null || request.note().isBlank() ? "" : ": " + request.note().trim());
-        ActionResult result = stockService.post(caller, t.getToBranchId(), t.getPartId(), request.quantity(), jobCard,
+        ActionResult result = stockService.post(caller, t.getToBranchId(), t.getPartId(), t.line(), request.quantity(), jobCard,
             request.vehicleNo(), note, t.getId());
         record(caller, t, TransferEventType.USED, "Used " + request.quantity() + " on job card " + jobCard
             + (SparePartsText.normalizeVehicleNo(request.vehicleNo()).isEmpty() ? "" : " (vehicle " + SparePartsText.normalizeVehicleNo(request.vehicleNo()) + ")"));
@@ -513,7 +508,7 @@ public class SparePartsTransferService {
             boolean noteEdit = (requested || t.getStatus() == TransferStatus.SENT) && touches(caller, t);
             int used = usedBy.getOrDefault(t.getId(), 0);
             boolean canUse = t.getStatus() == TransferStatus.RECEIVED && access.may(caller, SparePermission.BILL_PART, t.getToBranchId())
-                && t.getQtySent() != null && t.getQtySent() > used;
+                && t.getPartType().sellable() && t.getQtySent() != null && t.getQtySent() > used;
             boolean costOpen = t.getStatus() != TransferStatus.DECLINED && t.getStatus() != TransferStatus.CANCELLED && touches(caller, t);
             out.add(new TransferRow(t.getId(), t.requestNo(), t.getStatus(),
                 t.getFromBranchId(), codes.getOrDefault(t.getFromBranchId(), "#" + t.getFromBranchId()),
@@ -527,7 +522,7 @@ public class SparePartsTransferService {
                 requested && access.may(caller, SparePermission.SEND_RECEIVE, t.getFromBranchId()),
                 requested && access.may(caller, SparePermission.RAISE_REQUEST, t.getToBranchId()),
                 earlier.getOrDefault(t.getPartId(), List.of()), costTotals.getOrDefault(t.getId(), BigDecimal.ZERO), used,
-                fullEdit || noteEdit, fullEdit, canUse, costOpen));
+                fullEdit || noteEdit, fullEdit, canUse, costOpen, t.getPartType(), t.getQuality()));
         }
         return out;
     }

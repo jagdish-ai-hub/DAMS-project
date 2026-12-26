@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { sparePartsApi, type MovementType, type SpareBranch, type StockRow, type TransferStatus } from '../api/spareParts'
+import { sparePartsApi, type MovementType, type SpareBranch, type PartType, type StockRow, type TransferStatus } from '../api/spareParts'
 import { Badge, inputStyle } from '../shell/ui'
 
 /** Small pieces shared by the Spare Parts screens. */
@@ -37,6 +37,9 @@ export const MOVEMENT_LABEL: Record<MovementType, string> = {
   BILLED: 'Billed to job card',
   TRANSFER_OUT: 'Sent to a branch',
   TRANSFER_IN: 'Received from a branch',
+  FLOAT_ISSUE: 'Float issued',
+  FLOAT_RETURN: 'Float returned',
+  RECLASSIFY: 'Type / quality changed',
 }
 
 /** +3 in green, −2 in red: the sign carries the meaning, so colour never has to. */
@@ -92,6 +95,8 @@ export function PartPicker(props: {
   autoFocus?: boolean
   /** Only offer parts at least one branch holds (used when asking another branch for a part). */
   inStockOnly?: boolean
+  /** Only offer parts with stock of this type (float issue); the quantities shown are of that type. */
+  type?: PartType
 }) {
   const [text, setText] = useState('')
   const q = useDebounced(text, 250)
@@ -104,12 +109,12 @@ export function PartPicker(props: {
     if (props.value || !open) return
     let cancelled = false
     setBusy(true)
-    sparePartsApi.stock({ q, inStockOnly: props.inStockOnly })
+    sparePartsApi.stock({ q, inStockOnly: props.inStockOnly, type: props.type })
       .then(({ data }) => { if (!cancelled) setResults(data.rows.slice(0, 8)) })
       .catch(() => { if (!cancelled) setResults([]) })
       .finally(() => { if (!cancelled) setBusy(false) })
     return () => { cancelled = true }
-  }, [q, open, props.value, props.inStockOnly])
+  }, [q, open, props.value, props.inStockOnly, props.type])
 
   useEffect(() => {
     function onDown(e: MouseEvent) {
@@ -174,7 +179,9 @@ export function PartPicker(props: {
                 <span style={{ ...mono, fontWeight: 700, color: 'var(--navy)' }}>{r.partCode}</span>
                 <span style={{ fontSize: '0.82rem', color: 'var(--ink)', marginLeft: 8 }}>{r.description}</span>
                 <span style={{ display: 'block', fontSize: '0.72rem', color: 'var(--muted)', marginTop: 2 }}>
-                  {r.cells.filter((c) => c.quantity > 0).map((c) => `${code(c.branchId)} ${c.quantity}`).join(' · ') || 'Nobody holds it right now'}
+                  {[...new Set(r.cells.filter((c) => c.quantity > 0).map((c) => c.branchId))]
+                    .map((id) => `${code(id)} ${r.cells.reduce((n, c) => (c.branchId === id ? n + c.quantity : n), 0)}`)
+                    .join(' · ') || 'Nobody holds it right now'}
                 </span>
               </button>
             </li>

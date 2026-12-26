@@ -9,7 +9,7 @@ Spare Parts keeps the local spare stock of **every branch** in one place, so a b
 Two roles, set up in **Team & Branches** (pick the role, then tick the branches):
 
 - **Inventory Manager** — uploads the stock sheet, corrects quantities, exports.
-- **Store Keeper** — bills parts to job cards and sends or receives parts for their branch.
+- **Store Keeper** — bills parts to job cards, sends or receives parts for their branch, lends and takes back float parts and changes bin numbers.
 
 One person can look after more than one branch. A Cashier can also be given Store Keeper as an **extra role**, using the same *Extra roles* box as for the other roles.
 
@@ -24,6 +24,7 @@ Open **Masters** and scroll to **Spare Parts: what each role may do**. Tick or u
 - **Stock value** and units, and the value branch by branch;
 - what was **billed this month**;
 - **branch requests**: waiting, on the road, received;
+- **float parts out** with the showroom, and how many are overdue;
 - the **latest changes**, with who made them.
 
 You are **view-only** here. To do something yourself, use **Switch role** and act as Inventory Manager at one branch, like any other role.

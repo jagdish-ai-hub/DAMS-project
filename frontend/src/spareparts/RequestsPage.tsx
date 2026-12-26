@@ -5,6 +5,7 @@ import RequestForm from './RequestForm'
 import { EditRequestModal, RequestDetailModal, UseRequestModal } from './RequestDialogs'
 import { useSpareAccess } from './SpareAccessContext'
 import { FlashBanner, Hint, TransferBadge, mono, useFlash } from './spareUi'
+import { LineBadge } from './stockLine'
 
 type Filter = 'ALL' | 'WAITING' | 'ROAD' | 'DONE' | 'CLOSED'
 
@@ -172,6 +173,7 @@ function RequestCard(props: {
             <div style={{ ...mono, fontSize: '0.68rem', color: 'var(--muted)' }}>earlier: {r.partEarlierCodes.join(', ')}</div>
           )}
           <div style={{ fontSize: '0.82rem', color: 'var(--ink)' }}>{r.description}</div>
+          <LineBadge line={r} />
         </div>
         {/* who sends to whom: the arrow is the whole story of the request */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }} aria-label={`${r.fromBranchCode} to ${r.toBranchCode}`}>

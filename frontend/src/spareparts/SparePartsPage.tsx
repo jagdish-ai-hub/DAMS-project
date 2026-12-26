@@ -1,6 +1,7 @@
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom'
 import { Skeleton, card } from '../shell/ui'
 import BillPage from './BillPage'
+import FloatPage from './FloatPage'
 import HistoryPage from './HistoryPage'
 import OverviewPage from './OverviewPage'
 import RequestsPage from './RequestsPage'
@@ -35,6 +36,7 @@ export default function SparePartsPage() {
     access.permissions.includes('UPLOAD_ADD') && !access.owner ? { to: 'upload', label: 'Upload & add' } : null,
     access.permissions.includes('BILL_PART') && !access.owner ? { to: 'bill', label: 'Use a spare' } : null,
     { to: 'requests', label: 'Requests' },
+    { to: 'float', label: 'Float' },
     { to: 'history', label: 'History' },
   ].filter((s): s is { to: string; label: string } => s !== null)
 
@@ -74,6 +76,7 @@ export default function SparePartsPage() {
         {can('UPLOAD_ADD') && <Route path="upload" element={<UploadPage />} />}
         {can('BILL_PART') && <Route path="bill" element={<BillPage />} />}
         <Route path="requests" element={<RequestsPage />} />
+        <Route path="float" element={<FloatPage />} />
         <Route path="history" element={<HistoryPage />} />
         <Route path="*" element={<Navigate to="/app/spare-parts" replace />} />
       </Routes>

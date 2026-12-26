@@ -43,7 +43,7 @@ Fixed (not in the grid): searching all branches (both roles), assigning the role
 | Table | Holds |
 |---|---|
 | `inv_part` | Part master per org: `part_code` (upper-case, no spaces, unique per org), description, unit price (org-wide; the last upload that carries a price sets it). |
-| `inv_stock` | One row per branch + part: bin, `quantity` (running total, never negative). |
+| `inv_stock` | One row per **line**: branch + part + type + quality (rev 106): bin, `quantity` (running total, never negative). |
 | `inv_movement` | **The ledger.** Append-only, signed `qty_change`, `qty_after`, type, reference (job card / request), user, acting role. Never updated or deleted. |
 | `inv_import` | One row per confirmed upload: file name, mode (ADD / SET), row counts, user. |
 | `inv_transfer` | A branch request: requesting branch, supplying branch, part, quantities, status, who/when for each step. |
@@ -51,9 +51,11 @@ Fixed (not in the grid): searching all branches (both roles), assigning the role
 | `inv_part_code_history` | (rev 100) Append-only: every earlier ID of a part (`old_code`, `new_code`, reason, who, when). Search and uploads match these too. |
 | `inv_transfer_cost` | (rev 100) Transport cost lines of a request: date, amount, carrier, note; voided (never deleted) with a reason. |
 | `inv_transfer_event` | (rev 100) Append-only history of a request: CREATED, EDITED (what changed), COST_ADDED, COST_VOIDED, USED, plus the status steps. |
+| `inv_float_issue` | (rev 106) Float parts lent to the showroom: quantity, quality, issued to, used for, expected return, returned, written off. |
+| `inv_bin_change` | (rev 106) Append-only: every change of a line's bin number (old, new, who, when). |
 
 Movement types: `UPLOAD_ADD`, `UPLOAD_SET`, `MANUAL_ADD`, `CORRECTION`, `BILLED`,
-`TRANSFER_OUT`, `TRANSFER_IN`.
+`TRANSFER_OUT`, `TRANSFER_IN`, `FLOAT_ISSUE`, `FLOAT_RETURN`, `RECLASSIFY`.
 
 ## Rules (and why)
 
@@ -108,6 +110,30 @@ Excel upload and manual add resolve **any** earlier code to the current part, an
 "Now EIC3 · earlier EIC2". The Owner enables the permission per role in Masters > Spare Parts (default: Inventory
 Manager yes, Store Keeper no).
 
+## Type, quality, float and bins (rev 106)
+
+- **Line:** stock is branch + part + **type** + **quality**, each with its own quantity and bin.
+  Types: `NEW`, `USED`, `FLOAT`, `OTHER`. Qualities: `NEW`, `SAME_AS_NEW`, `GOOD`, `OTHERS`, `EMERGENCY_ONLY`.
+  Defaults: New → New, Float → Emergency use only, Other → Others; **Used has none and must be chosen**.
+  Any quality may be picked for any type. Stock that existed before rev 106 is New / New.
+- **Float is lent, never sold.** It cannot be billed to a job card (by a bill, or by using a received request).
+  It can be transferred between branches like any other line.
+- **Issue / return** (`FLOAT_ISSUE`): issuing records who took it (typed name; the showroom has no login), what for,
+  and an optional expected return date; the units leave the Float line (`FL-<id>` is the ledger reference).
+  Returns may be partial and go back to the same line, optionally into another bin. Past the expected date an open
+  float shows as overdue.
+- **Not returned:** a lost or damaged float is closed with a reason (`CORRECT_QTY`, so by default the Inventory
+  Manager). No stock moves then: it already left at issue.
+- **Change bin** (`CHANGE_BIN`): any line at your branch; blank clears it; old and new are kept.
+- **Change type / quality** (`CORRECT_QTY`, reason required): moves some units from one line to another as two
+  `RECLASSIFY` ledger rows. This is the deliberate way to turn float stock into sellable stock or the reverse.
+- **Branch requests** name the line wanted; Sent takes from it and Received adds to the same type and quality.
+- **Upload:** optional `TYPE` and `QUALITY` columns. A blank type means New, so an old sheet only ever touches New
+  lines (also in *Set stock to the file*). A Used row without a quality, or an unknown word, is an error row.
+  Export writes both columns.
+
+Permission defaults added: `FLOAT_ISSUE` and `CHANGE_BIN` are on for both Store Keeper and Inventory Manager.
+
 ## API (all under `/api/v1/spare-parts`, 403 when the module is off)
 
 `GET /access` (any signed-in user — says whether the module is on and what the caller may
@@ -120,7 +146,10 @@ mode + rows) · `POST /parts` (add one part + opening quantity) ·
 `GET /export/stock` (EXPORT permission). **Rev 100:** `GET /transfers/{id}` (row + cost lines + history + uses) ·
 `PATCH /transfers/{id}` (edit) · `POST /transfers/{id}/costs` · `POST /transfers/{id}/costs/{costId}/void` ·
 `POST /transfers/{id}/use` · `POST /parts/{id}/change-code` · `GET /parts/{id}/history`. Super Admin: `PATCH /admin/organizations/{id}`
-now also accepts `sparePartsEnabled`.
+now also accepts `sparePartsEnabled`. **Rev 106:** `GET /stock?type=` · `POST /stock/bin` · `POST /stock/reclassify` ·
+`GET /parts/{id}/bin-history` · `GET /float-issues?open=` · `POST /float-issues` · `POST /float-issues/{id}/return` ·
+`POST /float-issues/{id}/close-not-returned`. Add-part, correct, bill, request and upload bodies take
+`partType` / `quality` (blank type = New).
 
 ## Still open (ask the client)
 

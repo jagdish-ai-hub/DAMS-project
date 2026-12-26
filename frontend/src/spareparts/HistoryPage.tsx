@@ -3,6 +3,7 @@ import { apiMessage, sparePartsApi, type MovementRow, type MovementType } from '
 import { ErrorBanner, SkeletonRows, card, fmtDateTime, inputStyle, td, th } from '../shell/ui'
 import { useSpareAccess } from './SpareAccessContext'
 import { Hint, MOVEMENT_LABEL, SignedQty, mono, useDebounced } from './spareUi'
+import { LineBadge } from './stockLine'
 
 /**
  * The stock ledger: every change to every quantity, newest first, who made it and why. It is append-only, so this is the
@@ -66,6 +67,7 @@ export default function HistoryPage() {
                     <td style={td}>
                       <span style={{ ...mono, fontWeight: 700 }}>{m.partCode}</span>
                       <div style={{ fontSize: '0.74rem', color: 'var(--muted)', maxWidth: 220 }}>{m.description}</div>
+                      <LineBadge line={m} />
                     </td>
                     <td style={td}>
                       {MOVEMENT_LABEL[m.type]}

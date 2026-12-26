@@ -2,6 +2,8 @@ package com.dams.spareparts.dto;
 
 import com.dams.spareparts.entity.ImportMode;
 import com.dams.spareparts.entity.MovementType;
+import com.dams.spareparts.entity.PartQuality;
+import com.dams.spareparts.entity.PartType;
 import com.dams.spareparts.entity.TransferStatus;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -36,13 +38,14 @@ public final class SparePartsDtos {
 
     // --- stock ---
 
-    public record StockCell(Long branchId, int quantity, String bin) {
+    /** One stock line of a part at a branch: its type and quality, quantity and bin. */
+    public record StockCell(Long branchId, int quantity, String bin, PartType partType, PartQuality quality) {
     }
 
     /** {@code earlierCodes}: IDs this part carried before (oldest first), searchable like the current one. */
     public record StockRow(Long partId, String partCode, String description, BigDecimal unitPrice,
                            List<StockCell> cells, int totalQuantity, int inTransit, BigDecimal totalValue,
-                           List<String> earlierCodes) {
+                           List<String> earlierCodes, int floatOut) {
     }
 
     public record StockPage(List<StockRow> rows, boolean truncated) {
@@ -52,12 +55,14 @@ public final class SparePartsDtos {
 
     /** One row as typed in the file (or sent back by the preview). Numbers stay text until validated. */
     public record ImportRowIn(Integer rowNumber, String branchCode, String partCode, String description,
-                              String bin, String quantity, String unitPrice, String billedQty, String jobCard) {
+                              String bin, String quantity, String unitPrice, String billedQty, String jobCard,
+                              String partType, String quality) {
     }
 
     /** One row as validated: what it would do, or why it cannot be posted. */
     public record ImportRowOut(int rowNumber, String branchCode, String partCode, String description,
                                String bin, String quantity, String unitPrice, String billedQty, String jobCard,
+                               String partType, String quality,
                                Integer currentQty, Integer resultQty, boolean newPart, String error) {
     }
 
@@ -77,17 +82,19 @@ public final class SparePartsDtos {
 
     public record AddPartRequest(@NotNull Long branchId, @NotBlank @Size(max = 40) String partCode,
                                  @NotBlank @Size(max = 255) String description, @Size(max = 60) String bin,
-                                 BigDecimal unitPrice, @NotNull @PositiveOrZero Integer quantity) {
+                                 BigDecimal unitPrice, @NotNull @PositiveOrZero Integer quantity,
+                                 PartType partType, PartQuality quality) {
     }
 
     public record CorrectRequest(@NotNull Long branchId, @NotNull Long partId,
                                  @NotNull @PositiveOrZero Integer newQuantity,
-                                 @NotBlank @Size(max = 500) String reason) {
+                                 @NotBlank @Size(max = 500) String reason,
+                                 PartType partType, PartQuality quality) {
     }
 
     public record BillRequest(@NotNull Long branchId, @NotNull Long partId, @NotNull @Positive Integer quantity,
                               @NotBlank @Size(max = 40) String jobCardNo, @Size(max = 20) String vehicleNo,
-                              @Size(max = 500) String note) {
+                              @Size(max = 500) String note, PartType partType, PartQuality quality) {
     }
 
     /** The outcome of add / correct / bill: the part, the branch quantity now, and the ledger row (null when nothing moved). */
@@ -98,14 +105,15 @@ public final class SparePartsDtos {
 
     public record MovementRow(Long id, Instant createdAt, Long branchId, String branchCode, Long partId,
                               String partCode, String description, MovementType type, int qtyChange, int qtyAfter,
-                              String reference, String vehicleNo, String note, String userName, String actingRole) {
+                              String reference, String vehicleNo, String note, String userName, String actingRole,
+                              PartType partType, PartQuality quality) {
     }
 
     // --- branch requests ---
 
     public record TransferCreate(@NotNull Long fromBranchId, @NotNull Long toBranchId, @NotNull Long partId,
                                  @NotNull @Positive Integer quantity, @Size(max = 40) String jobCardNo,
-                                 @Size(max = 500) String note) {
+                                 @Size(max = 500) String note, PartType partType, PartQuality quality) {
     }
 
     /** Quantity is optional: leave it out to send everything that was asked for. */
@@ -127,7 +135,8 @@ public final class SparePartsDtos {
                               String receivedByName, Instant receivedAt,
                               boolean canSend, boolean canReceive, boolean canDecline, boolean canCancel,
                               List<String> partEarlierCodes, BigDecimal transportTotal, int qtyUsed,
-                              boolean canEdit, boolean canEditAll, boolean canUse, boolean canAddCost) {
+                              boolean canEdit, boolean canEditAll, boolean canUse, boolean canAddCost,
+                              PartType partType, PartQuality quality) {
     }
 
     /**
@@ -194,6 +203,44 @@ public final class SparePartsDtos {
     }
 
     public record Dashboard(List<BranchTotal> branches, int partCount, long totalUnits, BigDecimal totalValue,
-                            Map<String, Long> requestCounts, List<MovementRow> recent) {
+                            Map<String, Long> requestCounts, List<MovementRow> recent,
+                            long floatUnitsOut, long floatsOverdue) {
+    }
+
+    // --- bin numbers and reclassifying (rev 106) ---
+
+    /** A blank bin clears it. */
+    public record BinChangeRequest(@NotNull Long branchId, @NotNull Long partId, @NotNull PartType partType,
+                                   @NotNull PartQuality quality, @Size(max = 60) String bin) {
+    }
+
+    public record BinChangeRow(Long id, String branchCode, PartType partType, PartQuality quality, String oldBin,
+                               String newBin, String userName, Instant changedAt) {
+    }
+
+    /** Move {@code quantity} units from one type / quality to another, with a reason. */
+    public record ReclassifyRequest(@NotNull Long branchId, @NotNull Long partId, @NotNull PartType partType,
+                                    @NotNull PartQuality quality, @NotNull PartType toType, PartQuality toQuality,
+                                    @NotNull @Positive Integer quantity, @NotBlank @Size(max = 400) String reason,
+                                    @Size(max = 60) String bin) {
+    }
+
+    // --- float parts lent to the showroom (rev 106) ---
+
+    public record FloatIssueRequest(@NotNull Long branchId, @NotNull Long partId, PartQuality quality,
+                                    @NotNull @Positive Integer quantity, @NotBlank @Size(max = 120) String issuedTo,
+                                    @Size(max = 500) String purpose, java.time.LocalDate expectedReturn) {
+    }
+
+    /** A blank bin keeps the line's current bin. */
+    public record FloatReturnRequest(@NotNull @Positive Integer quantity, @Size(max = 60) String bin,
+                                     @Size(max = 300) String note) {
+    }
+
+    public record FloatRow(Long id, String floatNo, Long branchId, String branchCode, Long partId, String partCode,
+                           String description, PartQuality quality, int quantity, int qtyReturned, int qtyLost,
+                           int qtyOut, String issuedTo, String purpose, java.time.LocalDate expectedReturn,
+                           String issuedByName, Instant issuedAt, String lostReason, String closedByName,
+                           Instant closedAt, boolean overdue, boolean canReturn, boolean canClose) {
     }
 }

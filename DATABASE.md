@@ -1,7 +1,7 @@
 # DAMS database schema
 
 The whole PostgreSQL schema as Mermaid diagrams (GitHub draws them). It is **generated from the real database** with every
-Flyway migration applied — 44 tables, 123 foreign keys — so it matches the code. Regenerate it after adding a
+Flyway migration applied — 46 tables, 132 foreign keys — so it matches the code. Regenerate it after adding a
 migration: `python3 scripts/generate-db-diagram.py` (see the top of that script).
 
 **How to read it:** `PK` primary key · `FK` foreign key · `UK` unique. A solid crow’s-foot line `}o--||` means *many rows point at
@@ -49,6 +49,12 @@ erDiagram
     bigint id PK
   }
   expense_sub_category {
+    bigint id PK
+  }
+  inv_bin_change {
+    bigint id PK
+  }
+  inv_float_issue {
     bigint id PK
   }
   inv_import {
@@ -139,6 +145,8 @@ erDiagram
   inv_part_code_history }o--|| inv_part : "part_id"
   inv_transfer_cost }o--|| inv_transfer : "transfer_id"
   inv_transfer_event }o--|| inv_transfer : "transfer_id"
+  inv_float_issue }o--|| inv_part : "part_id"
+  inv_bin_change }o--|| inv_part : "part_id"
 ```
 
 Tables with no link left to draw here (they only point at `organization`, `branch` or `app_user`, or — for `audit_event` and `attachment` — at any kind of document by type and id): `ai_query_log`, `app_user`, `attachment`, `audit_event`, `branch`, `branch_cash_opening`, `cash_day_close`, `document_sequence`, `extracted_invoice`, `inv_role_permission`, `organization`, `platform_setting`, `upi_vpa`, `user_branch_access`, `user_role_grant`.
@@ -196,6 +204,12 @@ erDiagram
     int last_seq
   }
   expense_document {
+    bigint id PK
+  }
+  inv_bin_change {
+    bigint id PK
+  }
+  inv_float_issue {
     bigint id PK
   }
   inv_movement {
@@ -257,6 +271,8 @@ erDiagram
   inv_stock }o--|| branch : "branch_id"
   inv_transfer }o--|| branch : "from_branch_id"
   inv_transfer }o--|| branch : "to_branch_id"
+  inv_float_issue }o--|| branch : "branch_id"
+  inv_bin_change }o--|| branch : "branch_id"
 ```
 
 ## 3. Masters (Owner-editable lists)
@@ -780,7 +796,7 @@ erDiagram
 
 Tables not placed in a group above.
 
-Tables in this group: `extracted_invoice`, `inv_import`, `inv_movement`, `inv_part`, `inv_part_code_history`, `inv_role_permission`, `inv_stock`, `inv_transfer`, `inv_transfer_cost`, `inv_transfer_event`.
+Tables in this group: `extracted_invoice`, `inv_bin_change`, `inv_float_issue`, `inv_import`, `inv_movement`, `inv_part`, `inv_part_code_history`, `inv_role_permission`, `inv_stock`, `inv_transfer`, `inv_transfer_cost`, `inv_transfer_event`.
 
 ```mermaid
 erDiagram
@@ -804,6 +820,37 @@ erDiagram
     text saved_json
     bigint saved_by FK
     timestamptz saved_at
+  }
+  inv_bin_change {
+    bigint id PK
+    bigint org_id FK
+    bigint branch_id FK
+    bigint part_id FK
+    varchar part_type
+    varchar quality
+    varchar old_bin
+    varchar new_bin
+    bigint changed_by FK
+    varchar acting_role
+    timestamptz changed_at
+  }
+  inv_float_issue {
+    bigint id PK
+    bigint org_id FK
+    bigint branch_id FK
+    bigint part_id FK
+    varchar quality
+    int quantity
+    varchar issued_to
+    varchar purpose
+    date expected_return
+    bigint issued_by FK
+    timestamptz issued_at
+    int qty_returned
+    int qty_lost
+    varchar lost_reason
+    bigint closed_by FK
+    timestamptz closed_at
   }
   inv_import {
     bigint id PK
@@ -832,6 +879,8 @@ erDiagram
     bigint created_by FK
     varchar acting_role
     timestamptz created_at
+    varchar part_type
+    varchar quality
   }
   inv_part {
     bigint id PK
@@ -869,6 +918,8 @@ erDiagram
     varchar bin
     int quantity
     timestamptz updated_at
+    varchar part_type
+    varchar quality
   }
   inv_transfer {
     bigint id PK
@@ -890,6 +941,8 @@ erDiagram
     timestamptz received_at
     bigint closed_by FK
     timestamptz closed_at
+    varchar part_type
+    varchar quality
   }
   inv_transfer_cost {
     bigint id PK
@@ -926,5 +979,9 @@ erDiagram
   inv_part_code_history }o--|| inv_part : "part_id"
   inv_transfer_cost }o--|| inv_transfer : "transfer_id"
   inv_transfer_event }o--|| inv_transfer : "transfer_id"
+  inv_float_issue }o--|| branch : "branch_id"
+  inv_float_issue }o--|| inv_part : "part_id"
+  inv_bin_change }o--|| branch : "branch_id"
+  inv_bin_change }o--|| inv_part : "part_id"
 ```
 

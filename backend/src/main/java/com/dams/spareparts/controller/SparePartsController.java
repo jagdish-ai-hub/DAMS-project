@@ -27,6 +27,15 @@ import com.dams.spareparts.dto.SparePartsDtos.TransferSend;
 import com.dams.spareparts.dto.SparePartsDtos.TransferUse;
 import com.dams.spareparts.entity.ImportMode;
 import com.dams.spareparts.entity.MovementType;
+import com.dams.spareparts.service.SparePartsFloatService;
+import com.dams.spareparts.service.SparePartsLineService;
+import com.dams.spareparts.entity.PartType;
+import com.dams.spareparts.dto.SparePartsDtos.FloatRow;
+import com.dams.spareparts.dto.SparePartsDtos.FloatReturnRequest;
+import com.dams.spareparts.dto.SparePartsDtos.FloatIssueRequest;
+import com.dams.spareparts.dto.SparePartsDtos.ReclassifyRequest;
+import com.dams.spareparts.dto.SparePartsDtos.BinChangeRow;
+import com.dams.spareparts.dto.SparePartsDtos.BinChangeRequest;
 import com.dams.spareparts.entity.TransferStatus;
 import com.dams.spareparts.service.SparePartsAccess;
 import com.dams.spareparts.service.SparePartsDashboardService;
@@ -77,6 +86,8 @@ public class SparePartsController {
     private final SparePartsPermissionService permissionService;
     private final SparePartsDashboardService dashboardService;
     private final SparePartsPartIdService partIdService;
+    private final SparePartsLineService lineService;
+    private final SparePartsFloatService floatService;
 
     public SparePartsController(SparePartsAccess access,
                                 SparePartsStockService stockService,
@@ -84,7 +95,11 @@ public class SparePartsController {
                                 SparePartsTransferService transferService,
                                 SparePartsPermissionService permissionService,
                                 SparePartsDashboardService dashboardService,
-                                SparePartsPartIdService partIdService) {
+                                SparePartsPartIdService partIdService,
+                                SparePartsLineService lineService,
+                                SparePartsFloatService floatService) {
+        this.lineService = lineService;
+        this.floatService = floatService;
         this.partIdService = partIdService;
         this.access = access;
         this.stockService = stockService;
@@ -109,8 +124,9 @@ public class SparePartsController {
     @Operation(summary = "Parts with the quantity in every branch (search by part ID or description)")
     public StockPage stock(@RequestParam(required = false) String q,
                            @RequestParam(required = false) Long branchId,
-                           @RequestParam(defaultValue = "false") boolean inStockOnly) {
-        return stockService.search(q, branchId, inStockOnly);
+                           @RequestParam(defaultValue = "false") boolean inStockOnly,
+                           @RequestParam(required = false) PartType type) {
+        return stockService.search(q, branchId, inStockOnly, type);
     }
 
     @GetMapping("/movements")
@@ -174,6 +190,57 @@ public class SparePartsController {
     @Operation(summary = "Bill a part to a (non-claim) job card; reduces the branch stock")
     public ActionResult bill(@Valid @RequestBody BillRequest request) {
         return stockService.bill(request);
+    }
+
+    @PostMapping("/stock/bin")
+    @PreAuthorize(VIEWERS)
+    @Operation(summary = "Change (or clear) the bin number of one stock line")
+    public ActionResult changeBin(@Valid @RequestBody BinChangeRequest request) {
+        return lineService.changeBin(request);
+    }
+
+    @PostMapping("/stock/reclassify")
+    @PreAuthorize(VIEWERS)
+    @Operation(summary = "Move units from one type / quality to another (reason required)")
+    public ActionResult reclassify(@Valid @RequestBody ReclassifyRequest request) {
+        return lineService.reclassify(request);
+    }
+
+    @GetMapping("/parts/{id}/bin-history")
+    @PreAuthorize(VIEWERS)
+    @Operation(summary = "Every bin number change of a part, newest first")
+    public List<BinChangeRow> binHistory(@PathVariable Long id) {
+        return lineService.binHistory(id);
+    }
+
+    // --- float parts lent to the showroom ---
+
+    @GetMapping("/float-issues")
+    @PreAuthorize(VIEWERS)
+    @Operation(summary = "Float parts issued to the showroom, newest first; open=true keeps those still out")
+    public List<FloatRow> floats(@RequestParam(defaultValue = "false") boolean open) {
+        return floatService.list(open);
+    }
+
+    @PostMapping("/float-issues")
+    @PreAuthorize(VIEWERS)
+    @Operation(summary = "Issue float parts (takes them out of the branch's float stock)")
+    public ResponseEntity<FloatRow> issueFloat(@Valid @RequestBody FloatIssueRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(floatService.issue(request));
+    }
+
+    @PostMapping("/float-issues/{id}/return")
+    @PreAuthorize(VIEWERS)
+    @Operation(summary = "Take float parts back (some or all)")
+    public FloatRow returnFloat(@PathVariable Long id, @Valid @RequestBody FloatReturnRequest request) {
+        return floatService.giveBack(id, request);
+    }
+
+    @PostMapping("/float-issues/{id}/close-not-returned")
+    @PreAuthorize(VIEWERS)
+    @Operation(summary = "Close a float that did not come back, lost or damaged (reason required)")
+    public FloatRow closeFloat(@PathVariable Long id, @Valid @RequestBody TransferReason body) {
+        return floatService.closeNotReturned(id, body.reason());
     }
 
     // --- branch requests ---

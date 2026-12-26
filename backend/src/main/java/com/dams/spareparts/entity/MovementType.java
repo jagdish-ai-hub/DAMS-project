@@ -15,5 +15,11 @@ public enum MovementType {
     /** Marked Sent by the supplying branch: the part is now in transit. */
     TRANSFER_OUT,
     /** Marked Received by the requesting branch. */
-    TRANSFER_IN
+    TRANSFER_IN,
+    /** A float part lent to the showroom. */
+    FLOAT_ISSUE,
+    /** A float part that came back. */
+    FLOAT_RETURN,
+    /** Quantity moved from one type / quality to another, as two rows. */
+    RECLASSIFY
 }

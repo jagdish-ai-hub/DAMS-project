@@ -11,6 +11,15 @@ import com.dams.organization.repository.OrganizationRepository;
 import com.dams.spareparts.dto.SparePartsDtos.AccessInfo;
 import com.dams.spareparts.dto.SparePartsDtos.ActionResult;
 import com.dams.spareparts.dto.SparePartsDtos.AddPartRequest;
+import com.dams.spareparts.service.SparePartsLineService;
+import com.dams.spareparts.service.SparePartsFloatService;
+import com.dams.spareparts.entity.PartType;
+import com.dams.spareparts.entity.PartQuality;
+import com.dams.spareparts.dto.SparePartsDtos.ReclassifyRequest;
+import com.dams.spareparts.dto.SparePartsDtos.FloatRow;
+import com.dams.spareparts.dto.SparePartsDtos.FloatReturnRequest;
+import com.dams.spareparts.dto.SparePartsDtos.FloatIssueRequest;
+import com.dams.spareparts.dto.SparePartsDtos.BinChangeRequest;
 import com.dams.spareparts.dto.SparePartsDtos.BillRequest;
 import com.dams.spareparts.dto.SparePartsDtos.CorrectRequest;
 import com.dams.spareparts.dto.SparePartsDtos.StockPage;
@@ -89,6 +98,8 @@ class SparePartsFlowTest {
     private SparePartsStockService stockService;
     private SparePartsTransferService transferService;
     private SparePartsPartIdService partIdService;
+    private SparePartsLineService lineService;
+    private SparePartsFloatService floatService;
 
     @BeforeEach
     void setUp() {
@@ -121,10 +132,12 @@ class SparePartsFlowTest {
         SparePartsAccess access = new SparePartsAccess(orgRepo, userRepo, branchAccessRepo, branchRepo, permissionService);
         StockLedgerService ledger = new StockLedgerService(fake.stockRepo, fake.movementRepo);
         stockService = new SparePartsStockService(access, branchRepo, userRepo, fake.partRepo, fake.stockRepo,
-            fake.movementRepo, fake.transferRepo, jobCardLookup, ledger, fake.partCodes);
-        transferService = new SparePartsTransferService(access, branchRepo, userRepo, fake.partRepo, fake.stockRepo,
+            fake.movementRepo, fake.transferRepo, jobCardLookup, ledger, fake.partCodes, fake.floatRepo);
+        transferService = new SparePartsTransferService(access, branchRepo, userRepo, fake.partRepo,
             fake.transferRepo, ledger, fake.movementRepo, fake.costRepo, fake.eventRepo, fake.partCodes, stockService);
         partIdService = new SparePartsPartIdService(access, fake.partRepo, fake.historyRepo, userRepo, fake.partCodes);
+        lineService = new SparePartsLineService(access, stockService, branchRepo, userRepo, fake.stockRepo, fake.binRepo, ledger);
+        floatService = new SparePartsFloatService(access, stockService, branchRepo, userRepo, fake.partRepo, fake.floatRepo, ledger);
         TenantContext.setOrgId(ORG);
     }
 
@@ -141,7 +154,7 @@ class SparePartsFlowTest {
         long part = managerAddsPart("IA309072", "Fender Assy RH", OOJ, 3);
 
         loginKeeper(KEEPER_OOR, OOR);
-        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 1, "4010614834", "urgent"));
+        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 1, "4010614834", "urgent", null, null));
         assertThat(asked.status()).isEqualTo(TransferStatus.REQUESTED);
         assertThat(fake.quantity(OOJ, part)).isEqualTo(3);      // asking changes nothing
 
@@ -150,13 +163,13 @@ class SparePartsFlowTest {
         assertThat(sent.status()).isEqualTo(TransferStatus.SENT);
         assertThat(fake.quantity(OOJ, part)).isEqualTo(2);      // the part left OOJ at Sent
         assertThat(fake.quantity(OOR, part)).isZero();          // ...and has not reached OOR yet
-        assertThat(stockService.search("IA309072", null, false).rows().get(0).inTransit()).isEqualTo(1);
+        assertThat(stockService.search("IA309072", null, false, null).rows().get(0).inTransit()).isEqualTo(1);
 
         loginKeeper(KEEPER_OOR, OOR);
         TransferRow received = transferService.receive(asked.id());
         assertThat(received.status()).isEqualTo(TransferStatus.RECEIVED);
         assertThat(fake.quantity(OOR, part)).isEqualTo(1);
-        assertThat(stockService.search("IA309072", null, false).rows().get(0).inTransit()).isZero();
+        assertThat(stockService.search("IA309072", null, false, null).rows().get(0).inTransit()).isZero();
 
         fake.assertLedgerAddsUp();
         assertThat(fake.ledger).extracting(m -> m.getMovementType())
@@ -168,7 +181,7 @@ class SparePartsFlowTest {
     void sendingTheSameRequestTwice_isRefused_andStockMovesOnce() {
         long part = managerAddsPart("IA309072", "Fender Assy RH", OOJ, 3);
         loginKeeper(KEEPER_OOR, OOR);
-        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 1, null, null));
+        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 1, null, null, null, null));
         loginKeeper(KEEPER_OOJ, OOJ);
         transferService.send(asked.id(), null);
 
@@ -183,7 +196,7 @@ class SparePartsFlowTest {
         long part = managerAddsPart("IA309072", "Fender Assy RH", OOJ, 1);
         loginKeeper(KEEPER_OOR, OOR);
 
-        assertThatThrownBy(() -> transferService.create(new TransferCreate(OOJ, OOR, part, 2, null, null)))
+        assertThatThrownBy(() -> transferService.create(new TransferCreate(OOJ, OOR, part, 2, null, null, null, null)))
             .isInstanceOf(DamsException.class).hasMessageContaining("OOJ holds 1");
     }
 
@@ -191,7 +204,7 @@ class SparePartsFlowTest {
     void theSupplier_canSendLessThanAskedFor_butNeverMore() {
         long part = managerAddsPart("MF450155", "Plain washer", OOJ, 10);
         loginKeeper(KEEPER_OOR, OOR);
-        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 4, null, null));
+        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 4, null, null, null, null));
         loginKeeper(KEEPER_OOJ, OOJ);
 
         assertThatThrownBy(() -> transferService.send(asked.id(), 5)).isInstanceOf(DamsException.class);
@@ -205,7 +218,7 @@ class SparePartsFlowTest {
     void aDeclinedRequest_changesNoStock_andNeedsAReason() {
         long part = managerAddsPart("IA309072", "Fender Assy RH", OOJ, 3);
         loginKeeper(KEEPER_OOR, OOR);
-        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 1, null, null));
+        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 1, null, null, null, null));
         loginKeeper(KEEPER_OOJ, OOJ);
 
         TransferRow declined = transferService.decline(asked.id(), "Reserved for a customer");
@@ -219,7 +232,7 @@ class SparePartsFlowTest {
     void onlyTheSupplierCanSend_andOnlyTheRequesterCanReceive() {
         long part = managerAddsPart("IA309072", "Fender Assy RH", OOJ, 3);
         loginKeeper(KEEPER_OOR, OOR);
-        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 1, null, null));
+        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 1, null, null, null, null));
 
         // the requester tries to send it to themselves
         assertForbidden(() -> transferService.send(asked.id(), null), "own branch");
@@ -236,7 +249,7 @@ class SparePartsFlowTest {
         long part = managerAddsPart("MF450155", "Plain washer", OOB, 10);
         loginKeeper(KEEPER_OOJ, OOB);
 
-        ActionResult result = stockService.bill(new BillRequest(OOB, part, 4, "4010615068", "od 02 ab 1234", null));
+        ActionResult result = stockService.bill(new BillRequest(OOB, part, 4, "4010615068", "od 02 ab 1234", null, null, null));
 
         assertThat(result.quantityAfter()).isEqualTo(6);
         assertThat(fake.ledger.get(1).getReference()).isEqualTo("4010615068");
@@ -251,7 +264,7 @@ class SparePartsFlowTest {
         when(jobCardLookup.countClaimJobCards(ORG, "4010615068")).thenReturn(1L);
         loginKeeper(KEEPER_OOJ, OOB);
 
-        assertThatThrownBy(() -> stockService.bill(new BillRequest(OOB, part, 4, "4010615068", null, null)))
+        assertThatThrownBy(() -> stockService.bill(new BillRequest(OOB, part, 4, "4010615068", null, null, null, null)))
             .isInstanceOf(DamsException.class).hasMessageContaining("claim job card");
         assertThat(fake.quantity(OOB, part)).isEqualTo(10);
     }
@@ -262,7 +275,7 @@ class SparePartsFlowTest {
         loginKeeper(KEEPER_OOJ, OOB);
 
         // Excel shows 4010615068 as 4.010615068E9; the typed number is cleaned to plain digits
-        ActionResult result = stockService.bill(new BillRequest(OOB, part, 1, "4.010615068E9", null, null));
+        ActionResult result = stockService.bill(new BillRequest(OOB, part, 1, "4.010615068E9", null, null, null, null));
 
         assertThat(result.quantityAfter()).isEqualTo(9);
         assertThat(fake.ledger.get(1).getReference()).isEqualTo("4010615068");
@@ -273,7 +286,7 @@ class SparePartsFlowTest {
         long part = managerAddsPart("IA309072", "Fender Assy RH", OOB, 1);
         loginKeeper(KEEPER_OOJ, OOB);
 
-        assertThatThrownBy(() -> stockService.bill(new BillRequest(OOB, part, 2, "4010614834", null, null)))
+        assertThatThrownBy(() -> stockService.bill(new BillRequest(OOB, part, 2, "4010614834", null, null, null, null)))
             .isInstanceOf(DamsException.class).hasMessageContaining("OOB holds 1").hasMessageContaining("2 cannot be billed");
         assertThat(fake.quantity(OOB, part)).isEqualTo(1);
     }
@@ -285,9 +298,9 @@ class SparePartsFlowTest {
         long part = managerAddsPart("IA309072", "Fender Assy RH", OOJ, 3);
         loginKeeper(KEEPER_OOR, OOR);
 
-        StockPage page = stockService.search("IA309072", null, false);
+        StockPage page = stockService.search("IA309072", null, false, null);
         assertThat(page.rows()).hasSize(1);                                    // sees OOJ's stock
-        assertForbidden(() -> stockService.bill(new BillRequest(OOJ, part, 1, "4010614834", null, null)), "your own branch");
+        assertForbidden(() -> stockService.bill(new BillRequest(OOJ, part, 1, "4010614834", null, null, null, null)), "your own branch");
         assertThat(fake.quantity(OOJ, part)).isEqualTo(3);
     }
 
@@ -296,9 +309,9 @@ class SparePartsFlowTest {
         long part = managerAddsPart("IA309072", "Fender Assy RH", OOJ, 3);
         loginOwner();
 
-        assertThat(stockService.search("", null, false).rows()).hasSize(1);
-        assertForbidden(() -> stockService.bill(new BillRequest(OOJ, part, 1, "4010614834", null, null)), "view-only");
-        assertForbidden(() -> stockService.addPart(new AddPartRequest(OOJ, "X1", "Thing", null, null, 1)), "view-only");
+        assertThat(stockService.search("", null, false, null).rows()).hasSize(1);
+        assertForbidden(() -> stockService.bill(new BillRequest(OOJ, part, 1, "4010614834", null, null, null, null)), "view-only");
+        assertForbidden(() -> stockService.addPart(new AddPartRequest(OOJ, "X1", "Thing", null, null, 1, null, null)), "view-only");
     }
 
     @Test
@@ -307,10 +320,10 @@ class SparePartsFlowTest {
         long atOOJ = managerAddsPart("IA309072", "Fender Assy RH", OOJ, 3);
         loginActing(OWNER, Role.OWNER, Role.INVENTORY_MANAGER, OOB);
 
-        stockService.bill(new BillRequest(OOB, atOOB, 1, "4010615068", null, null));
+        stockService.bill(new BillRequest(OOB, atOOB, 1, "4010615068", null, null, null, null));
 
         assertThat(fake.quantity(OOB, atOOB)).isEqualTo(9);
-        assertForbidden(() -> stockService.bill(new BillRequest(OOJ, atOOJ, 1, "4010614834", null, null)), "your own branch");
+        assertForbidden(() -> stockService.bill(new BillRequest(OOJ, atOOJ, 1, "4010614834", null, null, null, null)), "your own branch");
         assertThat(fake.ledger.get(fake.ledger.size() - 1).getActingRole()).isEqualTo("INVENTORY_MANAGER");
         fake.assertLedgerAddsUp();
     }
@@ -319,14 +332,14 @@ class SparePartsFlowTest {
     void aStoreKeeper_cannotCorrectAQuantity_untilTheOwnerTicksIt() {
         long part = managerAddsPart("IA309072", "Fender Assy RH", OOR, 3);
         loginKeeper(KEEPER_OOR, OOR);
-        assertForbidden(() -> stockService.correct(new CorrectRequest(OOR, part, 2, "Counted 2")), "Masters");
+        assertForbidden(() -> stockService.correct(new CorrectRequest(OOR, part, 2, "Counted 2", null, null)), "Masters");
 
         // the Owner ticks "Correct a quantity" for Store Keeper
         loginOwner();
         permissionService.update(Map.of("STORE_KEEPER", Map.of("CORRECT_QTY", true)), OWNER);
 
         loginKeeper(KEEPER_OOR, OOR);
-        ActionResult corrected = stockService.correct(new CorrectRequest(OOR, part, 2, "Counted 2"));
+        ActionResult corrected = stockService.correct(new CorrectRequest(OOR, part, 2, "Counted 2", null, null));
         assertThat(corrected.quantityAfter()).isEqualTo(2);
         assertThat(fake.ledger.get(fake.ledger.size() - 1).getNote()).isEqualTo("Counted 2");
         fake.assertLedgerAddsUp();
@@ -339,7 +352,7 @@ class SparePartsFlowTest {
         permissionService.update(Map.of("STORE_KEEPER", Map.of("BILL_PART", false)), OWNER);
 
         loginKeeper(KEEPER_OOJ, OOB);
-        assertForbidden(() -> stockService.bill(new BillRequest(OOB, part, 1, "4010615068", null, null)), "Masters");
+        assertForbidden(() -> stockService.bill(new BillRequest(OOB, part, 1, "4010615068", null, null, null, null)), "Masters");
         assertThat(fake.quantity(OOB, part)).isEqualTo(10);
     }
 
@@ -370,9 +383,9 @@ class SparePartsFlowTest {
         org.setSparePartsEnabled(false);
         loginKeeper(KEEPER_OOJ, OOJ);
 
-        assertThatThrownBy(() -> stockService.search("", null, false))
+        assertThatThrownBy(() -> stockService.search("", null, false, null))
             .isInstanceOf(DamsException.class).hasMessageContaining("not turned on");
-        assertThatThrownBy(() -> stockService.bill(new BillRequest(OOJ, part, 1, "4010614834", null, null)))
+        assertThatThrownBy(() -> stockService.bill(new BillRequest(OOJ, part, 1, "4010614834", null, null, null, null)))
             .isInstanceOf(DamsException.class).hasMessageContaining("not turned on");
     }
 
@@ -402,7 +415,7 @@ class SparePartsFlowTest {
         assertThat(info.canView()).isTrue();
         assertThat(info.canSeeDashboard()).isFalse();
         assertThat(info.actBranchIds()).containsExactly(OOR);
-        assertThat(info.permissions()).containsExactlyInAnyOrder("BILL_PART", "RAISE_REQUEST", "SEND_RECEIVE");
+        assertThat(info.permissions()).containsExactlyInAnyOrder("BILL_PART", "CHANGE_BIN", "FLOAT_ISSUE", "RAISE_REQUEST", "SEND_RECEIVE");
         assertThat(info.branches()).hasSize(3);
     }
 
@@ -411,7 +424,7 @@ class SparePartsFlowTest {
         userAs(40, Role.CASHIER);
         authenticate(40, Role.CASHIER, Role.CASHIER, null);
 
-        assertThatThrownBy(() -> stockService.search("", null, false))
+        assertThatThrownBy(() -> stockService.search("", null, false, null))
             .isInstanceOf(DamsException.class).hasMessageContaining("cannot use Spare Parts");
         assertThat(new SparePartsAccess(orgRepo, userRepo, branchAccessRepo, branchRepo, permissionService).describe().canView()).isFalse();
     }
@@ -421,9 +434,9 @@ class SparePartsFlowTest {
     @Test
     void theRequester_canEditEverythingButThePart_whileRequested_andEveryEditIsInTheHistory() {
         long part = managerAddsPart("IA309072", "Fender Assy RH", OOJ, 5);
-        stockService.addPart(new AddPartRequest(OOB, "IA309072", "Fender Assy RH", null, null, 4));
+        stockService.addPart(new AddPartRequest(OOB, "IA309072", "Fender Assy RH", null, null, 4, null, null));
         loginKeeper(KEEPER_OOR, OOR);
-        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 1, null, "first note"));
+        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 1, null, "first note", null, null));
         assertThat(asked.canEdit()).isTrue();
         assertThat(asked.canEditAll()).isTrue();
 
@@ -445,7 +458,7 @@ class SparePartsFlowTest {
     void anEdit_cannotAskForMoreThanTheSupplierHolds_andChangingNothingIsRefused() {
         long part = managerAddsPart("IA309072", "Fender Assy RH", OOJ, 2);
         loginKeeper(KEEPER_OOR, OOR);
-        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 1, null, null));
+        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 1, null, null, null, null));
 
         assertThatThrownBy(() -> transferService.edit(asked.id(), new TransferEdit(5, null, null, null)))
             .isInstanceOf(DamsException.class).hasMessageContaining("OOJ holds 2");
@@ -457,7 +470,7 @@ class SparePartsFlowTest {
     void theSupplier_canChangeOnlyTheNote_andAfterSentOnlyTheNoteChangesForAnyone() {
         long part = managerAddsPart("IA309072", "Fender Assy RH", OOJ, 3);
         loginKeeper(KEEPER_OOR, OOR);
-        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 2, "4010614834", null));
+        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 2, "4010614834", null, null, null));
 
         loginKeeper(KEEPER_OOJ, OOJ);
         assertThatThrownBy(() -> transferService.edit(asked.id(), new TransferEdit(1, null, "4010614834", null)))
@@ -480,7 +493,7 @@ class SparePartsFlowTest {
     void aBranchNotOnTheRequest_cannotEditIt() {
         long part = managerAddsPart("IA309072", "Fender Assy RH", OOJ, 3);
         loginKeeper(KEEPER_OOR, OOR);
-        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 1, null, null));
+        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 1, null, null, null, null));
 
         userAs(32, Role.STORE_KEEPER, OOB);
         authenticate(32, Role.STORE_KEEPER, Role.STORE_KEEPER, null);
@@ -493,7 +506,7 @@ class SparePartsFlowTest {
     void transportCost_isRecordedOnTheRequest_voidedNeverDeleted_andMovesNoStockOrMoney() {
         long part = managerAddsPart("IA309072", "Fender Assy RH", OOJ, 3);
         loginKeeper(KEEPER_OOR, OOR);
-        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 1, null, null));
+        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 1, null, null, null, null));
         loginKeeper(KEEPER_OOJ, OOJ);
         transferService.send(asked.id(), null);
 
@@ -524,7 +537,7 @@ class SparePartsFlowTest {
     void transportCost_cannotBeAddedByAnotherBranch_orToADeclinedRequest() {
         long part = managerAddsPart("IA309072", "Fender Assy RH", OOJ, 3);
         loginKeeper(KEEPER_OOR, OOR);
-        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 1, null, null));
+        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 1, null, null, null, null));
 
         userAs(32, Role.STORE_KEEPER, OOB);
         authenticate(32, Role.STORE_KEEPER, Role.STORE_KEEPER, null);
@@ -544,7 +557,7 @@ class SparePartsFlowTest {
     void aReceivedRequest_canBeUsedOnAJobCardFromTheSameRequest_inSteps_andTheLedgerStaysLinked() {
         long part = managerAddsPart("IA309072", "Fender Assy RH", OOJ, 5);
         loginKeeper(KEEPER_OOR, OOR);
-        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 3, "4010614834", null));
+        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 3, "4010614834", null, null, null));
         loginKeeper(KEEPER_OOJ, OOJ);
         transferService.send(asked.id(), null);
 
@@ -578,7 +591,7 @@ class SparePartsFlowTest {
     void useFromARequest_followsTheBillingRules_claimJobCardsAndOnlyTheRequestingBranch() {
         long part = managerAddsPart("IA309072", "Fender Assy RH", OOJ, 5);
         loginKeeper(KEEPER_OOR, OOR);
-        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 2, null, null));
+        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 2, null, null, null, null));
         loginKeeper(KEEPER_OOJ, OOJ);
         transferService.send(asked.id(), null);
         loginKeeper(KEEPER_OOR, OOR);
@@ -604,8 +617,8 @@ class SparePartsFlowTest {
 
         partIdService.changeCode(part, new PartCodeChange(" eic 3 ", "Eicher re-numbered the part in 2026"));
 
-        StockPage byNew = stockService.search("EIC3", null, false);
-        StockPage byOld = stockService.search("EIC2", null, false);
+        StockPage byNew = stockService.search("EIC3", null, false, null);
+        StockPage byOld = stockService.search("EIC2", null, false, null);
         assertThat(byNew.rows()).hasSize(1);
         assertThat(byOld.rows()).hasSize(1);                               // an old car arrives with the old ID
         assertThat(byOld.rows().get(0).partId()).isEqualTo(part);
@@ -624,7 +637,7 @@ class SparePartsFlowTest {
         long part = managerAddsPart("EIC2", "Brake pad front", OOJ, 4);
         partIdService.changeCode(part, new PartCodeChange("EIC3", "re-numbered"));
 
-        ActionResult added = stockService.addPart(new AddPartRequest(OOJ, "eic2", "Brake pad front (old label)", null, null, 2));
+        ActionResult added = stockService.addPart(new AddPartRequest(OOJ, "eic2", "Brake pad front (old label)", null, null, 2, null, null));
 
         assertThat(added.partId()).isEqualTo(part);
         assertThat(added.quantityAfter()).isEqualTo(6);
@@ -663,7 +676,7 @@ class SparePartsFlowTest {
     void aRequestOnARenumberedPart_followsThePart_andShowsTheEarlierId() {
         long part = managerAddsPart("EIC2", "Brake pad front", OOJ, 3);
         loginKeeper(KEEPER_OOR, OOR);
-        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 1, null, null));
+        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 1, null, null, null, null));
 
         userAs(MANAGER_ALL, Role.INVENTORY_MANAGER, OOJ, OOB, OOR);
         authenticate(MANAGER_ALL, Role.INVENTORY_MANAGER, Role.INVENTORY_MANAGER, null);
@@ -680,8 +693,183 @@ class SparePartsFlowTest {
     private long managerAddsPart(String code, String description, long branchId, int quantity) {
         userAs(MANAGER_ALL, Role.INVENTORY_MANAGER, OOJ, OOB, OOR);
         authenticate(MANAGER_ALL, Role.INVENTORY_MANAGER, Role.INVENTORY_MANAGER, null);
-        ActionResult added = stockService.addPart(new AddPartRequest(branchId, code, description, "BOX-1", BigDecimal.valueOf(100), quantity));
+        ActionResult added = stockService.addPart(new AddPartRequest(branchId, code, description, "BOX-1", BigDecimal.valueOf(100), quantity, null, null));
         return added.partId();
+    }
+
+    // --- types, quality, floats and bins (rev 106) ---
+
+    @Test
+    void newAndUsedUnitsOfOnePart_areSeparateLines_eachWithItsOwnQuantityAndBin() {
+        long part = managerAddsPart("IA309072", "Fender Assy RH", OOJ, 2);
+        stockService.addPart(new AddPartRequest(OOJ, "IA309072", "Fender Assy RH", "BOX-4", null, 1, PartType.USED, PartQuality.GOOD));
+
+        var row = stockService.search("IA309072", null, false, null).rows().get(0);
+
+        assertThat(row.totalQuantity()).isEqualTo(3);
+        assertThat(row.cells()).extracting(c -> c.partType() + " " + c.quality() + " " + c.quantity() + " " + c.bin())
+            .containsExactly("NEW NEW 2 BOX-1", "USED GOOD 1 BOX-4");
+        assertThat(stockService.search("", null, false, PartType.USED).rows().get(0).totalQuantity()).isEqualTo(1);
+        assertThat(stockService.search("", null, false, PartType.FLOAT).rows()).isEmpty();
+        fake.assertLedgerAddsUp();
+    }
+
+    @Test
+    void aUsedPart_needsAQuality_whileNewAndFloatFillTheirOwn() {
+        loginManager();
+
+        assertThatThrownBy(() -> stockService.addPart(new AddPartRequest(OOJ, "X1", "Thing", null, null, 1, PartType.USED, null)))
+            .isInstanceOf(DamsException.class).hasMessageContaining("quality of this used part");
+        long added = stockService.addPart(new AddPartRequest(OOJ, "X1", "Thing", null, null, 1, PartType.FLOAT, null)).partId();
+
+        assertThat(fake.quantity(OOJ, added, PartType.FLOAT, PartQuality.EMERGENCY_ONLY)).isEqualTo(1);
+    }
+
+    @Test
+    void floatStock_cannotBeBilled_toAJobCard() {
+        long part = addFloat("IA309072", OOJ, 2);
+
+        assertThatThrownBy(() -> stockService.bill(new BillRequest(OOJ, part, 1, "4010614834", null, null, PartType.FLOAT, null)))
+            .isInstanceOf(DamsException.class).hasMessageContaining("cannot be sold");
+        // a bill that names no type means New, and there is no New stock to take
+        assertThatThrownBy(() -> stockService.bill(new BillRequest(OOJ, part, 1, "4010614834", null, null, null, null)))
+            .isInstanceOf(DamsException.class).hasMessageContaining("OOJ holds 0");
+        assertThat(fake.quantity(OOJ, part)).isEqualTo(2);
+    }
+
+    @Test
+    void aFloat_leavesStockWhenIssued_andComesBackWhenReturned_inSteps() {
+        long part = addFloat("IA309072", OOJ, 3);
+        loginKeeper(KEEPER_OOJ, OOJ);
+
+        FloatRow out = floatService.issue(new FloatIssueRequest(OOJ, part, null, 2, "Ramesh (showroom)", "demo vehicle", null));
+        assertThat(out.qtyOut()).isEqualTo(2);
+        assertThat(fake.quantity(OOJ, part)).isEqualTo(1);
+        assertThat(stockService.search("", null, false, null).rows().get(0).floatOut()).isEqualTo(2);
+
+        FloatRow half = floatService.giveBack(out.id(), new FloatReturnRequest(1, "SHOW-1", null));
+        assertThat(half.qtyOut()).isEqualTo(1);
+        assertThatThrownBy(() -> floatService.giveBack(out.id(), new FloatReturnRequest(2, null, null)))
+            .isInstanceOf(DamsException.class).hasMessageContaining("Only 1");
+        FloatRow back = floatService.giveBack(out.id(), new FloatReturnRequest(1, null, null));
+
+        assertThat(back.qtyOut()).isZero();
+        assertThat(back.canReturn()).isFalse();
+        assertThat(fake.quantity(OOJ, part)).isEqualTo(3);
+        assertThat(floatService.list(true)).isEmpty();
+        assertThat(floatService.list(false)).hasSize(1);
+        assertThat(fake.ledger).extracting(m -> m.getMovementType())
+            .containsExactly(MovementType.MANUAL_ADD, MovementType.FLOAT_ISSUE, MovementType.FLOAT_RETURN, MovementType.FLOAT_RETURN);
+        assertThat(fake.ledger.get(1).getReference()).isEqualTo(out.floatNo());
+        fake.assertLedgerAddsUp();
+    }
+
+    @Test
+    void onlyFloatStockCanBeIssued_andNotMoreThanIsThere() {
+        long part = managerAddsPart("IA309072", "Fender Assy RH", OOJ, 5);      // New stock, no float
+        loginKeeper(KEEPER_OOJ, OOJ);
+
+        assertThatThrownBy(() -> floatService.issue(new FloatIssueRequest(OOJ, part, null, 1, "Showroom", null, null)))
+            .isInstanceOf(DamsException.class).hasMessageContaining("holds 0");
+        assertThat(fake.quantity(OOJ, part)).isEqualTo(5);
+    }
+
+    @Test
+    void aFloatThatDoesNotComeBack_isClosedWithAReason_byTheInventoryManagerOnly() {
+        long part = addFloat("IA309072", OOJ, 2);
+        loginKeeper(KEEPER_OOJ, OOJ);
+        FloatRow out = floatService.issue(new FloatIssueRequest(OOJ, part, null, 2, "Showroom", null, null));
+        floatService.giveBack(out.id(), new FloatReturnRequest(1, null, null));
+
+        assertForbidden(() -> floatService.closeNotReturned(out.id(), "broken"), "Masters");
+        loginManager();
+        assertThatThrownBy(() -> floatService.closeNotReturned(out.id(), "  ")).isInstanceOf(DamsException.class);
+        FloatRow closed = floatService.closeNotReturned(out.id(), "broken in the showroom");
+
+        assertThat(closed.qtyLost()).isEqualTo(1);
+        assertThat(closed.qtyOut()).isZero();
+        assertThat(fake.quantity(OOJ, part)).isEqualTo(1);         // no stock moves at close: it left when issued
+        fake.assertLedgerAddsUp();
+    }
+
+    @Test
+    void changingABin_keepsTheOldAndNewNumber_andMovesNoStock() {
+        long part = managerAddsPart("IA309072", "Fender Assy RH", OOJ, 2);
+        loginKeeper(KEEPER_OOJ, OOJ);
+
+        lineService.changeBin(new BinChangeRequest(OOJ, part, PartType.NEW, PartQuality.NEW, "RACK-9"));
+
+        assertThat(stockService.search("IA309072", null, false, null).rows().get(0).cells().get(0).bin()).isEqualTo("RACK-9");
+        assertThat(lineService.binHistory(part)).singleElement().satisfies(c -> {
+            assertThat(c.oldBin()).isEqualTo("BOX-1");
+            assertThat(c.newBin()).isEqualTo("RACK-9");
+        });
+        assertThat(fake.ledger).hasSize(1);
+        assertForbidden(() -> lineService.changeBin(new BinChangeRequest(OOB, part, PartType.NEW, PartQuality.NEW, "X")), "your own branch");
+    }
+
+    @Test
+    void changingType_movesUnitsBetweenLines_withTheReason_andNeedsTheCorrectionPermission() {
+        long part = managerAddsPart("IA309072", "Fender Assy RH", OOJ, 3);
+        loginKeeper(KEEPER_OOJ, OOJ);
+        var toUsed = new ReclassifyRequest(OOJ, part, PartType.NEW, PartQuality.NEW, PartType.USED, PartQuality.GOOD, 1, "came off a truck", null);
+        assertForbidden(() -> lineService.reclassify(toUsed), "Masters");
+
+        loginManager();
+        lineService.reclassify(toUsed);
+
+        assertThat(fake.quantity(OOJ, part, PartType.NEW, PartQuality.NEW)).isEqualTo(2);
+        assertThat(fake.quantity(OOJ, part, PartType.USED, PartQuality.GOOD)).isEqualTo(1);
+        assertThat(fake.quantity(OOJ, part)).isEqualTo(3);
+        assertThat(fake.ledger.get(2).getNote()).isEqualTo("New → Used (Good): came off a truck");
+        assertThat(stockService.search("", null, false, PartType.USED).rows().get(0).cells().get(0).bin()).isEqualTo("BOX-1");
+        fake.assertLedgerAddsUp();
+    }
+
+    @Test
+    void aRequest_asksForOneLine_andItArrivesAsTheSameTypeAndQuality() {
+        long part = managerAddsPart("IA309072", "Fender Assy RH", OOJ, 2);
+        stockService.addPart(new AddPartRequest(OOJ, "IA309072", "Fender Assy RH", null, null, 1, PartType.USED, PartQuality.GOOD));
+        loginKeeper(KEEPER_OOR, OOR);
+
+        assertThatThrownBy(() -> transferService.create(new TransferCreate(OOJ, OOR, part, 2, null, null, PartType.USED, PartQuality.GOOD)))
+            .isInstanceOf(DamsException.class).hasMessageContaining("OOJ holds 1").hasMessageContaining("Used (Good)");
+        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 1, null, null, PartType.USED, PartQuality.GOOD));
+        loginKeeper(KEEPER_OOJ, OOJ);
+        transferService.send(asked.id(), null);
+        loginKeeper(KEEPER_OOR, OOR);
+        TransferRow got = transferService.receive(asked.id());
+
+        assertThat(got.partType()).isEqualTo(PartType.USED);
+        assertThat(fake.quantity(OOR, part, PartType.USED, PartQuality.GOOD)).isEqualTo(1);
+        assertThat(fake.quantity(OOJ, part, PartType.NEW, PartQuality.NEW)).isEqualTo(2);   // New stock untouched
+        fake.assertLedgerAddsUp();
+    }
+
+    @Test
+    void aFloatReceivedFromAnotherBranch_cannotBeUsedOnAJobCard() {
+        long part = addFloat("IA309072", OOJ, 1);
+        loginKeeper(KEEPER_OOR, OOR);
+        TransferRow asked = transferService.create(new TransferCreate(OOJ, OOR, part, 1, "4010614834", null, PartType.FLOAT, null));
+        loginKeeper(KEEPER_OOJ, OOJ);
+        transferService.send(asked.id(), null);
+        loginKeeper(KEEPER_OOR, OOR);
+        TransferRow got = transferService.receive(asked.id());
+
+        assertThat(got.canUse()).isFalse();
+        assertThatThrownBy(() -> transferService.use(asked.id(), new TransferUse(1, "4010614834", null, null)))
+            .isInstanceOf(DamsException.class).hasMessageContaining("cannot be sold");
+        assertThat(fake.quantity(OOR, part)).isEqualTo(1);
+    }
+
+    private long addFloat(String code, long branchId, int quantity) {
+        loginManager();
+        return stockService.addPart(new AddPartRequest(branchId, code, "Float part", "BOX-1", null, quantity, PartType.FLOAT, null)).partId();
+    }
+
+    private void loginManager() {
+        userAs(MANAGER_ALL, Role.INVENTORY_MANAGER, OOJ, OOB, OOR);
+        authenticate(MANAGER_ALL, Role.INVENTORY_MANAGER, Role.INVENTORY_MANAGER, null);
     }
 
     private void loginKeeper(long userId, long branchId) {

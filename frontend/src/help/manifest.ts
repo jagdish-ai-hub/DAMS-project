@@ -61,6 +61,7 @@ export const HELP_MANIFEST: Record<HelpRole, HelpEntry[]> = {
   'spare-parts': [
     { slug: 'your-role-in-spare-parts', title: 'Your role in Spare Parts' },
     { slug: 'finding-and-billing-a-part', title: 'Finding and using a spare' },
+    { slug: 'float-types-and-bins', title: 'Float parts, types and bins' },
     { slug: 'asking-another-branch', title: 'Asking another branch for a part' },
     { slug: 'uploading-your-stock-sheet', title: 'Uploading your stock sheet' },
   ],

@@ -7,6 +7,18 @@
 
 ## Revision log
 
+- **rev 106 (2026-12-26)** — **Spare Parts: stock type, quality, float issue/return, change bin.** Owner request: "add a
+  field to store type as New, Used, Float, Other … float can be issued but can't be sold … used by the show room, returned
+  after usage … also update bin number option … quality needs to be stored". A stock line is now branch + part + type +
+  quality, so New and Used units of one part sit side by side with their own bins; existing stock becomes New / New.
+  *Database:* `V55` (inv_* only): `part_type`, `quality` on `inv_stock` (the unique key widens to include them),
+  `inv_movement`, `inv_transfer`; new `inv_float_issue`, `inv_bin_change`; movement types `FLOAT_ISSUE`, `FLOAT_RETURN`,
+  `RECLASSIFY`. *Server:* `SparePartsFloatService`, `SparePartsLineService`; bill refuses float; new permissions
+  `FLOAT_ISSUE`, `CHANGE_BIN` (both on for both roles). *Screens:* type filter and lines on Stock, "Issue float",
+  "Bin / type", a Float tab, type/quality on add, upload, correct, bill and request. *Decisions taken:* one part number
+  can hold several types; "update bin number option" = change the bin of existing stock; a float that does not come back
+  is closed with a reason by the Inventory Manager. Spec: `docs/modules/spare-parts.md`.
+
 - **rev 105 (2026-12-20)** — **Spare Parts upload shows the real reason.** Trigger: on the live site "Check the file" on a one-row
   stock sheet returned "An unexpected error occurred — check logs for requestId …". The same file previews correctly on a local run
   (new part and existing part, Add and Set modes), the database log is clean, and no handled refusal applies, so the cause is a

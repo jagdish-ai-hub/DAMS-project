@@ -4,6 +4,7 @@ import {
 } from '../api/spareParts'
 import { ErrorBanner, Field, Modal, SkeletonRows, Spinner, TextInput, fmtDate, fmtDateTime, ghostBtn, inputStyle, inr, istToday, primaryBtn, td, th } from '../shell/ui'
 import { Hint, mono } from './spareUi'
+import { LineBadge } from './stockLine'
 
 const EVENT_LABEL: Record<TransferEventRow['type'], string> = {
   EDITED: 'Edited',
@@ -34,6 +35,7 @@ function PartLine({ r }: { r: TransferRow }) {
         {r.partEarlierCodes.length > 0 && <span style={{ fontWeight: 500, color: 'var(--muted)' }}> · earlier {r.partEarlierCodes.join(', ')}</span>}
       </div>
       <div style={{ fontSize: '0.8rem' }}>{r.description}</div>
+      <LineBadge line={r} />
     </div>
   )
 }

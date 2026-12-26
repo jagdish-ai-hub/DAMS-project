@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { apiMessage, sparePartsApi, type StockPage as StockData, type StockRow } from '../api/spareParts'
+import { apiMessage, sparePartsApi, type PartQuality, type PartType, type StockPage as StockData, type StockRow } from '../api/spareParts'
 import { ErrorBanner, Field, Modal, SkeletonRows, card, ghostBtn, inputStyle, inr, primaryBtn, td, th, Spinner } from '../shell/ui'
 import BillForm from './BillForm'
 import ChangePartIdModal from './ChangePartIdModal'
 import RequestForm from './RequestForm'
 import { useSpareAccess } from './SpareAccessContext'
+import { FloatIssueForm } from './FloatForms'
+import StockLineModal from './StockLineModal'
+import { LineBadge, TYPE_LABEL, TypeQualityFields, floatLines, isPlain, lineKey, sellable } from './stockLine'
 import { FlashBanner, Hint, mono, useDebounced, useFlash } from './spareUi'
 
 /**
@@ -17,11 +20,12 @@ export default function StockPage() {
   const dq = useDebounced(q, 250)
   const [branchId, setBranchId] = useState<number | ''>('')
   const [inStockOnly, setInStockOnly] = useState(false)
+  const [type, setType] = useState<PartType | ''>('')
   const [data, setData] = useState<StockData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const flash = useFlash()
-  const [modal, setModal] = useState<{ kind: 'bill' | 'ask' | 'correct' | 'changeId'; row: StockRow } | null>(null)
+  const [modal, setModal] = useState<{ kind: 'bill' | 'ask' | 'correct' | 'changeId' | 'float' | 'line'; row: StockRow } | null>(null)
   const [exporting, setExporting] = useState(false)
 
   const branches = access.branches
@@ -33,14 +37,14 @@ export default function StockPage() {
     setLoading(true)
     setError('')
     try {
-      const { data: page } = await sparePartsApi.stock({ q: dq, branchId: branchId === '' ? null : branchId, inStockOnly })
+      const { data: page } = await sparePartsApi.stock({ q: dq, branchId: branchId === '' ? null : branchId, inStockOnly, type })
       setData(page)
     } catch (e) {
       setError(apiMessage(e, 'Could not load the stock.'))
     } finally {
       setLoading(false)
     }
-  }, [dq, branchId, inStockOnly])
+  }, [dq, branchId, inStockOnly, type])
 
   useEffect(() => { load() }, [load])
 
@@ -53,7 +57,7 @@ export default function StockPage() {
     }
   }, [data])
 
-  const qtyAt = (row: StockRow, id: number) => row.cells.find((c) => c.branchId === id)?.quantity ?? 0
+  const qtyAt = (row: StockRow, id: number) => row.cells.reduce((n, c) => (c.branchId === id ? n + c.quantity : n), 0)
 
   async function exportCsv() {
     setExporting(true)
@@ -93,6 +97,15 @@ export default function StockPage() {
           >
             <option value="">All branches</option>
             {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
+          </select>
+          <select
+            aria-label="Type"
+            value={type}
+            onChange={(e) => setType(e.target.value as PartType | '')}
+            style={{ ...inputStyle, width: 'auto', minHeight: 40 }}
+          >
+            <option value="">All types</option>
+            {(Object.keys(TYPE_LABEL) as PartType[]).map((t) => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}
           </select>
           <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: '0.83rem', color: 'var(--ink)', minHeight: 40 }}>
             <input type="checkbox" checked={inStockOnly} onChange={(e) => setInStockOnly(e.target.checked)} />
@@ -143,6 +156,7 @@ export default function StockPage() {
                 {(data?.rows ?? []).map((r) => {
                   const heldAtMine = myIds.some((id) => qtyAt(r, id) > 0)
                   const heldElsewhere = r.cells.some((c) => c.quantity > 0 && !myIds.includes(c.branchId))
+                  const editableLine = r.cells.some((c) => myIds.includes(c.branchId) && (can('CHANGE_BIN', c.branchId) || can('CORRECT_QTY', c.branchId)))
                   return (
                     <tr key={r.partId}>
                       <td style={{ ...td, position: 'sticky', left: 0, background: 'var(--surface)', zIndex: 1 }}>
@@ -155,14 +169,22 @@ export default function StockPage() {
                         <div style={{ fontSize: '0.78rem', color: 'var(--muted)', maxWidth: 260 }}>{r.description}</div>
                       </td>
                       {branches.map((b) => {
-                        const cell = r.cells.find((c) => c.branchId === b.id)
-                        const qty = cell?.quantity ?? 0
+                        const lines = r.cells.filter((c) => c.branchId === b.id && c.quantity > 0)
+                        const qty = qtyAt(r, b.id)
+                        // One plain New line reads as before (a number and its bin); anything else is listed line by line.
+                        const single = lines.length === 1 && isPlain(lines[0])
                         return (
                           <td key={b.id} style={{ ...td, textAlign: 'right', background: myIds.includes(b.id) ? 'rgba(234,240,251,.4)' : undefined }}>
                             {qty > 0 ? (
                               <>
                                 <span style={{ fontWeight: 700, color: 'var(--ink)' }}>{qty}</span>
-                                {cell?.bin && <div style={{ ...mono, fontSize: '0.66rem', color: 'var(--faint)' }}>{cell.bin}</div>}
+                                {single && lines[0].bin && <div style={{ ...mono, fontSize: '0.66rem', color: 'var(--faint)' }}>{lines[0].bin}</div>}
+                                {!single && lines.map((c) => (
+                                  <div key={lineKey(c)} style={{ marginTop: 3, whiteSpace: 'nowrap', fontSize: '0.68rem', color: 'var(--muted)' }}>
+                                    {c.quantity} {isPlain(c) ? <span>New</span> : <LineBadge line={c} />}
+                                    {c.bin && <div style={{ ...mono, fontSize: '0.64rem', color: 'var(--faint)' }}>{c.bin}</div>}
+                                  </div>
+                                ))}
                               </>
                             ) : <span style={{ color: 'var(--faint)' }}>—</span>}
                           </td>
@@ -175,18 +197,29 @@ export default function StockPage() {
                             ↗ {r.inTransit} on the road
                           </div>
                         )}
+                        {r.floatOut > 0 && (
+                          <div title="Float parts lent to the showroom" style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--amber)' }}>
+                            {r.floatOut} out on float
+                          </div>
+                        )}
                       </td>
                       <td style={{ ...td, textAlign: 'right', whiteSpace: 'nowrap' }}>{r.unitPrice == null ? '—' : inr(r.totalValue)}</td>
                       <td style={{ ...td, textAlign: 'right', whiteSpace: 'nowrap' }}>
                         <div style={{ display: 'inline-flex', gap: 6 }}>
-                          {heldAtMine && myIds.some((id) => can('BILL_PART', id) && qtyAt(r, id) > 0) && (
+                          {heldAtMine && myIds.some((id) => can('BILL_PART', id) && sellable(r.cells, id).length > 0) && (
                             <button style={{ ...ghostBtn, minHeight: 34 }} onClick={() => setModal({ kind: 'bill', row: r })}>Use</button>
+                          )}
+                          {myIds.some((id) => can('FLOAT_ISSUE', id) && floatLines(r.cells, id).length > 0) && (
+                            <button style={{ ...ghostBtn, minHeight: 34 }} onClick={() => setModal({ kind: 'float', row: r })}>Issue float</button>
                           )}
                           {heldElsewhere && can('RAISE_REQUEST') && myBranches.length > 0 && (
                             <button style={{ ...ghostBtn, minHeight: 34 }} onClick={() => setModal({ kind: 'ask', row: r })}>Ask a branch</button>
                           )}
                           {can('CORRECT_QTY') && myBranches.length > 0 && (
                             <button style={{ ...ghostBtn, minHeight: 34 }} onClick={() => setModal({ kind: 'correct', row: r })}>Correct</button>
+                          )}
+                          {editableLine && (
+                            <button style={{ ...ghostBtn, minHeight: 34 }} onClick={() => setModal({ kind: 'line', row: r })}>Bin / type</button>
                           )}
                           {can('CHANGE_PART_ID') && (
                             <button style={{ ...ghostBtn, minHeight: 34 }} onClick={() => setModal({ kind: 'changeId', row: r })}>Change ID</button>
@@ -219,7 +252,7 @@ export default function StockPage() {
       {modal?.kind === 'bill' && (
         <Modal title="Use a spare" subtitle={`${modal.row.partCode} · ${modal.row.description}`} onClose={() => setModal(null)} maxWidth={560}>
           <BillForm myBranches={myBranches} allBranches={branches} initialPart={modal.row}
-            initialBranchId={myIds.find((id) => qtyAt(modal.row, id) > 0 && can('BILL_PART', id)) ?? null}
+            initialBranchId={myIds.find((id) => sellable(modal.row.cells, id).length > 0 && can('BILL_PART', id)) ?? null}
             onDone={done} onCancel={() => setModal(null)} />
         </Modal>
       )}
@@ -227,6 +260,14 @@ export default function StockPage() {
         <Modal title="Ask another branch" subtitle={`${modal.row.partCode} · ${modal.row.description}`} onClose={() => setModal(null)} maxWidth={560}>
           <RequestForm myBranches={myBranches} allBranches={branches} initialPart={modal.row} onDone={done} onCancel={() => setModal(null)} />
         </Modal>
+      )}
+      {modal?.kind === 'float' && (
+        <Modal title="Issue a float part" subtitle={`${modal.row.partCode} · ${modal.row.description}`} onClose={() => setModal(null)} maxWidth={560}>
+          <FloatIssueForm myBranches={myBranches} allBranches={branches} initialPart={modal.row} onDone={done} onCancel={() => setModal(null)} />
+        </Modal>
+      )}
+      {modal?.kind === 'line' && (
+        <StockLineModal row={modal.row} myBranches={myBranches} onClose={() => setModal(null)} onDone={done} />
       )}
       {modal?.kind === 'changeId' && (
         <ChangePartIdModal row={modal.row} onClose={() => setModal(null)} onDone={done} />
@@ -246,7 +287,12 @@ function CorrectModal(props: {
   onDone: (message: string) => void
 }) {
   const [branchId, setBranchId] = useState(props.myBranches[0]?.id ?? 0)
-  const current = props.row.cells.find((c) => c.branchId === branchId)?.quantity ?? 0
+  const held = (branch: number, t: PartType, q: PartQuality | '') =>
+    props.row.cells.find((c) => c.branchId === branch && c.partType === t && c.quality === q)?.quantity ?? 0
+  const first = props.row.cells.find((c) => c.branchId === branchId)
+  const [type, setType] = useState<PartType>(first?.partType ?? 'NEW')
+  const [quality, setQuality] = useState<PartQuality | ''>(first?.quality ?? 'NEW')
+  const current = held(branchId, type, quality)
   const [value, setValue] = useState(String(current))
   const [reason, setReason] = useState('')
   const [error, setError] = useState('')
@@ -258,10 +304,11 @@ function CorrectModal(props: {
     setError('')
     const n = Number(value)
     if (!Number.isInteger(n) || n < 0) { setError('The counted quantity must be a whole number, 0 or more.'); return }
+    if (quality === '') { setError('Choose the quality.'); return }
     if (n === current) { setError(`${code} already holds ${current}.`); return }
     setSaving(true)
     try {
-      await sparePartsApi.correct({ branchId, partId: props.row.partId, newQuantity: n, reason: reason.trim() })
+      await sparePartsApi.correct({ branchId, partId: props.row.partId, newQuantity: n, reason: reason.trim(), partType: type, quality })
       props.onDone(`${code} now holds ${n} of ${props.row.partCode} (was ${current}).`)
     } catch (err) {
       setError(apiMessage(err, 'Could not correct this quantity.'))
@@ -280,7 +327,7 @@ function CorrectModal(props: {
               onChange={(e) => {
                 const id = Number(e.target.value)
                 setBranchId(id)
-                setValue(String(props.row.cells.find((c) => c.branchId === id)?.quantity ?? 0))
+                setValue(String(held(id, type, quality)))
               }}
               style={inputStyle}
             >
@@ -288,6 +335,10 @@ function CorrectModal(props: {
             </select>
           </Field>
         )}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
+          <TypeQualityFields type={type} quality={quality}
+            onChange={(t, q) => { setType(t); setQuality(q); setValue(String(held(branchId, t, q))) }} />
+        </div>
         <Hint>The system says <strong>{code}</strong> holds <strong>{current}</strong>. Enter what you actually counted.</Hint>
         <Field label="Counted quantity">
           <input type="number" min={0} step={1} value={value} onChange={(e) => setValue(e.target.value)} required style={inputStyle} />

@@ -9,6 +9,9 @@ import com.dams.user.entity.Role;
  */
 public enum SparePermission {
     BILL_PART("Bill a part to a job card", true, true),
+    /** rev 106: lend float parts to the showroom and take them back. */
+    FLOAT_ISSUE("Issue and return float parts", true, true),
+    CHANGE_BIN("Change a bin number", true, true),
     RAISE_REQUEST("Raise a request to another branch", true, true),
     SEND_RECEIVE("Mark a request Sent / Received / Declined", true, true),
     UPLOAD_ADD("Upload an Excel file or add a part", false, true),

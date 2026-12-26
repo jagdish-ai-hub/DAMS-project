@@ -6,6 +6,7 @@ import com.dams.spareparts.dto.SparePartsDtos.BranchInfo;
 import com.dams.spareparts.dto.SparePartsDtos.BranchTotal;
 import com.dams.spareparts.dto.SparePartsDtos.Dashboard;
 import com.dams.spareparts.entity.TransferStatus;
+import com.dams.spareparts.repository.InvFloatIssueRepository;
 import com.dams.spareparts.repository.InvMovementRepository;
 import com.dams.spareparts.repository.InvPartRepository;
 import com.dams.spareparts.repository.InvStockRepository;
@@ -38,13 +39,16 @@ public class SparePartsDashboardService {
     private final InvPartRepository partRepo;
     private final InvMovementRepository movementRepo;
     private final InvTransferRepository transferRepo;
+    private final InvFloatIssueRepository floatRepo;
 
     public SparePartsDashboardService(SparePartsAccess access,
                                       SparePartsStockService stockService,
                                       InvStockRepository stockRepo,
                                       InvPartRepository partRepo,
                                       InvMovementRepository movementRepo,
-                                      InvTransferRepository transferRepo) {
+                                      InvTransferRepository transferRepo,
+                                      InvFloatIssueRepository floatRepo) {
+        this.floatRepo = floatRepo;
         this.access = access;
         this.stockService = stockService;
         this.stockRepo = stockRepo;
@@ -97,6 +101,10 @@ public class SparePartsDashboardService {
         }
 
         var recent = stockService.toRows(orgId, movementRepo.findByOrgIdOrderByIdDesc(orgId, PageRequest.of(0, RECENT_ROWS)));
-        return new Dashboard(branches, (int) partRepo.countByOrgId(orgId), units, value, requests, recent);
+        var open = floatRepo.findOpen(orgId);
+        long floatOut = open.stream().mapToLong(f -> f.outstanding()).sum();
+        var today = OrgTime.today();
+        long overdue = open.stream().filter(f -> f.getExpectedReturn() != null && f.getExpectedReturn().isBefore(today)).count();
+        return new Dashboard(branches, (int) partRepo.countByOrgId(orgId), units, value, requests, recent, floatOut, overdue);
     }
 }

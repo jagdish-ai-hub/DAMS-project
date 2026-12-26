@@ -10,6 +10,8 @@ A header row with these columns, in any order. Your usual sheet already has them
 
 `BRANCH` · `PART ID` · `PART DESCRIPTION` · `CLOSING QTY` (or `OPENING QTY`) · `STORAGE BIN` · `PRICE PER UNIT`
 
+Two columns are optional: `TYPE` (New, Used, Float, Other) and `QUALITY` (New, Same as new, Good, Others, Emergency use only). A blank type means **New**, so your old sheet works as before and only changes New stock. A **Used** row must have a quality.
+
 A title line above the headers, a TOTAL line at the bottom, and extra columns such as `BILLED QTY` or `JOB CARD` are all fine. The quantity read is **CLOSING QTY**, because that is what is in the godown now.
 
 ## Upload
@@ -30,7 +32,8 @@ Rows with a problem are skipped; the good rows still post. Fix the skipped ones 
 - **"You can only change stock at your own branches"** — you may upload only for the branches assigned to you.
 - **"Quantity 2.5 is not a whole number"** — parts are counted in whole numbers.
 - **"Description is needed because … is a new part"** — a part DAMS has not seen before needs a description.
-- **"Same branch and part as row 3"** — list each part once per branch.
+- **"Same branch, part, type and quality as row 3"** — list each of these only once.
+- **"Choose the quality of this used part"** — fill in the `QUALITY` column on that row.
 
 ## Add a single part
 

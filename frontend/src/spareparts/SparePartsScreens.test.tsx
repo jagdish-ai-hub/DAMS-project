@@ -42,11 +42,11 @@ function accessFor(over: Partial<SpareAccess>): SpareAccess {
 
 const fender: StockRow = {
   partId: 1, partCode: 'IA309072', description: 'Fender Assy RH 1114 Sleepar', unitPrice: 3885,
-  cells: [{ branchId: 10, quantity: 3, bin: 'CORNER WALL' }], totalQuantity: 3, inTransit: 1, totalValue: 11655, earlierCodes: [],
+  cells: [{ branchId: 10, quantity: 3, bin: 'CORNER WALL', partType: 'NEW', quality: 'NEW' }], totalQuantity: 3, inTransit: 1, totalValue: 11655, earlierCodes: [], floatOut: 0,
 }
 const washer: StockRow = {
   partId: 2, partCode: 'MF450155', description: 'PLAIN WASHER', unitPrice: 25,
-  cells: [{ branchId: 12, quantity: 6, bin: 'DRAW-2' }], totalQuantity: 6, inTransit: 0, totalValue: 150, earlierCodes: [],
+  cells: [{ branchId: 12, quantity: 6, bin: 'DRAW-2', partType: 'NEW', quality: 'NEW' }], totalQuantity: 6, inTransit: 0, totalValue: 150, earlierCodes: [], floatOut: 0,
 }
 
 function renderPage(ui: React.ReactElement) {
@@ -151,8 +151,8 @@ describe('Upload screen', () => {
   const preview: ImportPreview = {
     fileName: 'Spare parts.xlsx', mode: 'ADD', total: 2, ok: 1, errors: 1, newParts: 1,
     rows: [
-      { rowNumber: 3, branchCode: 'OOR', partCode: 'IA306245', description: 'RUB-DRIP-LH', bin: 'BOX-2', quantity: '1', unitPrice: '700', billedQty: '', jobCard: '', currentQty: 0, resultQty: 1, newPart: true, error: null },
-      { rowNumber: 4, branchCode: 'XYZ', partCode: 'IA306698', description: 'CAP L', bin: '', quantity: '1', unitPrice: '', billedQty: '', jobCard: '', currentQty: null, resultQty: null, newPart: true, error: "'XYZ' is not a branch of this organization" },
+      { rowNumber: 3, branchCode: 'OOR', partCode: 'IA306245', description: 'RUB-DRIP-LH', bin: 'BOX-2', quantity: '1', unitPrice: '700', billedQty: '', jobCard: '', partType: 'NEW', quality: 'NEW', currentQty: 0, resultQty: 1, newPart: true, error: null },
+      { rowNumber: 4, branchCode: 'XYZ', partCode: 'IA306698', description: 'CAP L', bin: '', quantity: '1', unitPrice: '', billedQty: '', jobCard: '', partType: 'NEW', quality: 'NEW', currentQty: null, resultQty: null, newPart: true, error: "'XYZ' is not a branch of this organization" },
     ],
   }
 
@@ -207,7 +207,7 @@ describe('Requests screen', () => {
     partId: 1, partCode: 'IA309072', description: 'Fender Assy RH', qtyRequested: 1, qtySent: null, jobCardNo: '4010614834', note: null,
     declineReason: null, requestedByName: 'Ajay', requestedAt: '2026-11-10T08:00:00Z', sentByName: null, sentAt: null,
     receivedByName: null, receivedAt: null, canSend: false, canReceive: false, canDecline: false, canCancel: false,
-    partEarlierCodes: [], transportTotal: 0, qtyUsed: 0, canEdit: false, canEditAll: false, canUse: false, canAddCost: false,
+    partEarlierCodes: [], transportTotal: 0, qtyUsed: 0, canEdit: false, canEditAll: false, canUse: false, canAddCost: false, partType: 'NEW', quality: 'NEW',
   }
 
   it('shows only the buttons the server said this person may use', async () => {

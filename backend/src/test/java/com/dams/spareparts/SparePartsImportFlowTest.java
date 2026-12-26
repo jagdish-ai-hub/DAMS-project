@@ -9,6 +9,8 @@ import com.dams.config.TenantContext;
 import com.dams.organization.entity.Organization;
 import com.dams.organization.repository.OrganizationRepository;
 import com.dams.spareparts.dto.SparePartsDtos.AddPartRequest;
+import com.dams.spareparts.entity.PartType;
+import com.dams.spareparts.entity.PartQuality;
 import com.dams.spareparts.dto.SparePartsDtos.ImportConfirm;
 import com.dams.spareparts.dto.SparePartsDtos.ImportPreview;
 import com.dams.spareparts.dto.SparePartsDtos.ImportResult;
@@ -93,7 +95,7 @@ class SparePartsImportFlowTest {
         StockLedgerService ledger = new StockLedgerService(fake.stockRepo, fake.movementRepo);
         importService = new SparePartsImportService(access, branchRepo, fake.partRepo, fake.stockRepo, fake.importRepo, ledger, fake.partCodes);
         stockService = new SparePartsStockService(access, branchRepo, userRepo, fake.partRepo, fake.stockRepo,
-            fake.movementRepo, fake.transferRepo, mock(InvJobCardLookupRepository.class), ledger, fake.partCodes);
+            fake.movementRepo, fake.transferRepo, mock(InvJobCardLookupRepository.class), ledger, fake.partCodes, fake.floatRepo);
         TenantContext.setOrgId(ORG);
     }
 
@@ -162,7 +164,7 @@ class SparePartsImportFlowTest {
         login(MANAGER, Role.INVENTORY_MANAGER, OOJ, OOB, OOR);
         confirm(ImportMode.ADD);
         long washer = part("MF450155").getId();
-        stockService.addPart(new AddPartRequest(OOB, "MF450155", "PLAIN WASHER", null, null, 14));   // now 20
+        stockService.addPart(new AddPartRequest(OOB, "MF450155", "PLAIN WASHER", null, null, 14, null, null));   // now 20
         int ledgerBefore = fake.ledger.size();
 
         ImportResult result = confirm(ImportMode.SET);
@@ -178,7 +180,7 @@ class SparePartsImportFlowTest {
     @Test
     void setMode_neverTouchesAPartThatIsNotInTheFile() {
         login(MANAGER, Role.INVENTORY_MANAGER, OOJ, OOB, OOR);
-        long other = stockService.addPart(new AddPartRequest(OOB, "ZZ999999", "Not in the file", null, null, 8)).partId();
+        long other = stockService.addPart(new AddPartRequest(OOB, "ZZ999999", "Not in the file", null, null, 8, null, null)).partId();
 
         confirm(ImportMode.SET);
 
@@ -189,12 +191,12 @@ class SparePartsImportFlowTest {
     void rowsWithProblems_areRefusedWithAReason_andTheGoodRowsStillPost() {
         login(MANAGER, Role.INVENTORY_MANAGER, OOJ, OOB, OOR);
         List<ImportRowIn> rows = List.of(
-            new ImportRowIn(3, "OOB", "AA100001", "Good part", "BOX-1", "5", "10", "", ""),
-            new ImportRowIn(4, "XYZ", "AA100002", "Unknown branch", "", "1", "", "", ""),
-            new ImportRowIn(5, "OOB", "AA100003", "Half a part", "", "2.5", "", "", ""),
-            new ImportRowIn(6, "OOB", "AA100004", "", "", "1", "", "", ""),           // new part without a description
-            new ImportRowIn(7, "OOB", "aa 100001", "Same part again", "", "1", "", "", ""),   // duplicate of row 3
-            new ImportRowIn(8, "", "AA100005", "No branch", "", "1", "", "", ""));
+            new ImportRowIn(3, "OOB", "AA100001", "Good part", "BOX-1", "5", "10", "", "", "", ""),
+            new ImportRowIn(4, "XYZ", "AA100002", "Unknown branch", "", "1", "", "", "", "", ""),
+            new ImportRowIn(5, "OOB", "AA100003", "Half a part", "", "2.5", "", "", "", "", ""),
+            new ImportRowIn(6, "OOB", "AA100004", "", "", "1", "", "", "", "", ""),           // new part without a description
+            new ImportRowIn(7, "OOB", "aa 100001", "Same part again", "", "1", "", "", "", "", ""),   // duplicate of row 3
+            new ImportRowIn(8, "", "AA100005", "No branch", "", "1", "", "", "", "", ""));
 
         ImportResult result = importService.confirm(new ImportConfirm("mixed.xlsx", ImportMode.ADD, rows));
 
@@ -204,7 +206,7 @@ class SparePartsImportFlowTest {
             e -> assertThat(e).contains("'XYZ' is not a branch"),
             e -> assertThat(e).contains("not a whole number"),
             e -> assertThat(e).contains("Description is needed"),
-            e -> assertThat(e).contains("Same branch and part as row 3"),
+            e -> assertThat(e).contains("Same branch, part, type and quality as row 3"),
             e -> assertThat(e).contains("Branch is missing"));
         assertThat(fake.quantity(OOB, part("AA100001").getId())).isEqualTo(5);
         fake.assertLedgerAddsUp();
@@ -267,7 +269,7 @@ class SparePartsImportFlowTest {
         login(MANAGER, Role.INVENTORY_MANAGER, OOJ, OOB, OOR);
         ImportPreview preview = importService.preview(ownersFile(), ImportMode.ADD);
         List<ImportRowIn> rows = preview.rows().stream().filter(r -> r.error() == null).map(r -> new ImportRowIn(r.rowNumber(), r.branchCode(),
-            r.partCode(), r.description(), r.bin(), r.quantity(), r.unitPrice(), r.billedQty(), r.jobCard())).toList();
+            r.partCode(), r.description(), r.bin(), r.quantity(), r.unitPrice(), r.billedQty(), r.jobCard(), r.partType(), r.quality())).toList();
         com.dams.spareparts.service.PartCodes broken = mock(com.dams.spareparts.service.PartCodes.class);
         when(broken.resolve(anyLong(), org.mockito.ArgumentMatchers.anyCollection())).thenThrow(new NullPointerException("no part"));
         ReflectionTestUtils.setField(importService, "partCodes", broken);
@@ -283,7 +285,7 @@ class SparePartsImportFlowTest {
     private ImportResult confirm(ImportMode mode) {
         ImportPreview preview = importService.preview(ownersFile(), mode);
         List<ImportRowIn> rows = preview.rows().stream().map(r -> new ImportRowIn(r.rowNumber(), r.branchCode(), r.partCode(),
-            r.description(), r.bin(), r.quantity(), r.unitPrice(), r.billedQty(), r.jobCard())).toList();
+            r.description(), r.bin(), r.quantity(), r.unitPrice(), r.billedQty(), r.jobCard(), r.partType(), r.quality())).toList();
         return importService.confirm(new ImportConfirm("Spare parts.xlsx", mode, rows));
     }
 
@@ -297,6 +299,44 @@ class SparePartsImportFlowTest {
 
     private InvPart part(String code) {
         return fake.parts.values().stream().filter(p -> p.getPartCode().equals(code)).findFirst().orElseThrow();
+    }
+
+    // --- type and quality columns (rev 106) ---
+
+    @Test
+    void theTypeAndQualityColumns_sendEachRowToItsOwnLine_andBlankMeansNew() {
+        login(MANAGER, Role.INVENTORY_MANAGER, OOJ, OOB, OOR);
+        List<ImportRowIn> rows = List.of(
+            new ImportRowIn(3, "OOB", "AA100001", "Part", "BOX-1", "5", "10", "", "", "", ""),
+            new ImportRowIn(4, "OOB", "AA100001", "Part", "BOX-4", "1", "", "", "", "used", "Same as new"),
+            new ImportRowIn(5, "OOB", "AA100001", "Part", "", "2", "", "", "", "Float", ""),
+            new ImportRowIn(6, "OOB", "AA100002", "Used without quality", "", "1", "", "", "", "Used", ""),
+            new ImportRowIn(7, "OOB", "AA100003", "Unknown type", "", "1", "", "", "", "Spare", ""),
+            new ImportRowIn(8, "OOB", "AA100001", "Part", "", "1", "", "", "", "USED", "SAME_AS_NEW"));   // repeats row 4
+
+        ImportResult result = importService.confirm(new ImportConfirm("types.xlsx", ImportMode.ADD, rows));
+
+        assertThat(result.posted()).isEqualTo(3);
+        assertThat(result.rejectedRows()).extracting(ImportRowOut::rowNumber).containsExactly(6, 7, 8);
+        assertThat(result.rejectedRows().get(0).error()).contains("quality");
+        assertThat(result.rejectedRows().get(1).error()).contains("Type 'Spare'");
+        long id = part("AA100001").getId();
+        assertThat(fake.quantity(OOB, id, PartType.NEW, PartQuality.NEW)).isEqualTo(5);
+        assertThat(fake.quantity(OOB, id, PartType.USED, PartQuality.SAME_AS_NEW)).isEqualTo(1);
+        assertThat(fake.quantity(OOB, id, PartType.FLOAT, PartQuality.EMERGENCY_ONLY)).isEqualTo(2);
+        fake.assertLedgerAddsUp();
+    }
+
+    @Test
+    void settingStockFromASheetWithoutAType_changesOnlyTheNewLine() {
+        login(MANAGER, Role.INVENTORY_MANAGER, OOJ, OOB, OOR);
+        long id = stockService.addPart(new AddPartRequest(OOB, "AA100001", "Part", null, null, 4, PartType.USED, PartQuality.GOOD)).partId();
+
+        importService.confirm(new ImportConfirm("old.xlsx", ImportMode.SET,
+            List.of(new ImportRowIn(3, "OOB", "AA100001", "Part", "", "7", "", "", "", "", ""))));
+
+        assertThat(fake.quantity(OOB, id, PartType.USED, PartQuality.GOOD)).isEqualTo(4);
+        assertThat(fake.quantity(OOB, id, PartType.NEW, PartQuality.NEW)).isEqualTo(7);
     }
 
     private void login(long userId, Role role, long... branchIds) {

@@ -2,6 +2,7 @@ import { useMemo, useState, type FormEvent } from 'react'
 import { apiMessage, sparePartsApi, type SpareBranch, type StockRow } from '../api/spareParts'
 import { ErrorBanner, Field, TextInput, ghostBtn, inputStyle, primaryBtn, Spinner } from '../shell/ui'
 import { Hint, PartPicker, mono } from './spareUi'
+import { lineKey, lineLabel, isPlain } from './stockLine'
 
 /**
  * Ask another branch for a part. Asking changes no stock: it only puts a request in front of the branch that holds the part.
@@ -17,7 +18,8 @@ export default function RequestForm(props: {
 }) {
   const [part, setPart] = useState<StockRow | null>(props.initialPart ?? null)
   const [toBranchId, setToBranchId] = useState<number>(props.myBranches[0]?.id ?? 0)
-  const [fromBranchId, setFromBranchId] = useState<number | null>(null)
+  /** "branchId/TYPE/QUALITY": the branch asked and which of its stock. */
+  const [from, setFrom] = useState('')
   const [quantity, setQuantity] = useState('1')
   const [jobCard, setJobCard] = useState('')
   const [note, setNote] = useState('')
@@ -29,7 +31,8 @@ export default function RequestForm(props: {
     [part, toBranchId],
   )
   const code = (id: number) => props.allBranches.find((b) => b.id === id)?.code ?? `#${id}`
-  const supplier = suppliers.find((c) => c.branchId === fromBranchId) ?? null
+  const supplierKey = (c: (typeof suppliers)[number]) => `${c.branchId}/${lineKey(c)}`
+  const supplier = suppliers.find((c) => supplierKey(c) === from) ?? null
   const qty = Number(quantity)
 
   async function submit(e: FormEvent) {
@@ -43,6 +46,7 @@ export default function RequestForm(props: {
     try {
       const { data } = await sparePartsApi.createTransfer({
         fromBranchId: supplier.branchId, toBranchId, partId: part.partId, quantity: qty,
+        partType: supplier.partType, quality: supplier.quality,
         jobCardNo: jobCard.trim() || undefined, note: note.trim() || undefined,
       })
       props.onDone(`Request ${data.requestNo} sent to ${code(supplier.branchId)}. Stock moves when they mark it Sent.`)
@@ -57,13 +61,13 @@ export default function RequestForm(props: {
     <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       {props.myBranches.length > 1 && (
         <Field label="Send the part to">
-          <select value={toBranchId} onChange={(e) => { setToBranchId(Number(e.target.value)); setFromBranchId(null) }} style={inputStyle}>
+          <select value={toBranchId} onChange={(e) => { setToBranchId(Number(e.target.value)); setFrom('') }} style={inputStyle}>
             {props.myBranches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
           </select>
         </Field>
       )}
       <Field label="Part">
-        <PartPicker value={part} onChange={(p) => { setPart(p); setFromBranchId(null) }} branches={props.allBranches}
+        <PartPicker value={part} onChange={(p) => { setPart(p); setFrom('') }} branches={props.allBranches}
           autoFocus={!props.initialPart} inStockOnly />
       </Field>
 
@@ -74,14 +78,14 @@ export default function RequestForm(props: {
           ) : (
             <div role="radiogroup" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
               {suppliers.map((c) => {
-                const chosen = c.branchId === fromBranchId
+                const chosen = supplierKey(c) === from
                 return (
                   <button
-                    key={c.branchId}
+                    key={supplierKey(c)}
                     type="button"
                     role="radio"
                     aria-checked={chosen}
-                    onClick={() => setFromBranchId(c.branchId)}
+                    onClick={() => setFrom(supplierKey(c))}
                     style={{
                       border: `1.5px solid ${chosen ? 'var(--navy2)' : 'var(--line)'}`,
                       background: chosen ? 'var(--navy3)' : '#fff', borderRadius: 9, padding: '8px 14px',
@@ -90,7 +94,7 @@ export default function RequestForm(props: {
                   >
                     <span style={{ ...mono, fontWeight: 700, color: 'var(--navy)' }}>{code(c.branchId)}</span>
                     <span style={{ display: 'block', fontSize: '0.74rem', color: 'var(--muted)' }}>
-                      holds {c.quantity}{c.bin ? ` · ${c.bin}` : ''}
+                      holds {c.quantity}{isPlain(c) ? '' : ` ${lineLabel(c)}`}{c.bin ? ` · ${c.bin}` : ''}
                     </span>
                   </button>
                 )

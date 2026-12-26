@@ -213,6 +213,12 @@ branches via `user_branch_access`) and also usable as Owner-granted extra roles:
   action (own permission, written reason) renames the part's current code and keeps every
   earlier ID in a history; stock and ledger stay on the same part. Search, uploads and
   manual add find the part by **any** ID, current or earlier.
+- **Type, quality and float (rev 106):** stock of a part at a branch is split into lines by
+  **type** (New / Used / Float / Other) and **quality** (New, Same as new, Good, Others,
+  Emergency use only), each with its own quantity and bin. New stock defaults to quality New,
+  Float to Emergency use only; a Used line must state its quality. **Float stock is lent, never
+  sold:** it can be issued to the showroom and must be returned, and it can never be billed to
+  a job card.
 
 ## Multi-tenancy
 

@@ -14,8 +14,10 @@ What else you can do depends on what your Owner has allowed. The usual setting:
 |---|---|---|
 | Bill a part to a job card | Yes | Yes |
 | Ask another branch / mark sent or received | Yes | Yes |
+| Issue and return float parts | Yes | Yes |
+| Change a bin number | Yes | Yes |
 | Upload the Excel sheet, add a part | — | Yes |
-| Correct a quantity | — | Yes |
+| Correct a quantity, change type or quality, close a float that did not come back | — | Yes |
 | Change a part's ID (special) | — | Yes |
 | Export to Excel | — | Yes |
 

@@ -18,7 +18,7 @@ public interface InvMovementRepository extends JpaRepository<InvMovement, Long>,
 
     boolean existsByOrgId(Long orgId);
 
-    /** What the ledger says a branch holds of a part: must always equal inv_stock.quantity. */
+    /** What the ledger says a branch holds of a part (all types): must equal the sum of its inv_stock lines. */
     @Query("select coalesce(sum(m.qtyChange), 0) from InvMovement m where m.branchId = :branchId and m.partId = :partId")
     long sumChange(@Param("branchId") Long branchId, @Param("partId") Long partId);
 

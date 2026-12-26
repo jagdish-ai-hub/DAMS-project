@@ -28,7 +28,8 @@ class SparePartsStructureTest {
     private static final List<Class<?>> TENANT_ENTITIES =
         List.of(InvPart.class, InvStock.class, InvMovement.class, InvImport.class, InvTransfer.class, InvRolePermission.class,
             com.dams.spareparts.entity.InvPartCodeHistory.class, com.dams.spareparts.entity.InvTransferCost.class,
-            com.dams.spareparts.entity.InvTransferEvent.class);
+            com.dams.spareparts.entity.InvTransferEvent.class, com.dams.spareparts.entity.InvFloatIssue.class,
+            com.dams.spareparts.entity.InvBinChange.class);
 
     @Test
     void everySparePartsTable_isFilteredByOrganization_soAnotherDealershipCanNeverReachIt() {

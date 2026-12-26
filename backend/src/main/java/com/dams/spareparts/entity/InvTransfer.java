@@ -35,6 +35,14 @@ public class InvTransfer {
     @Column(name = "part_id", nullable = false, updatable = false)
     private Long partId;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "part_type", nullable = false, updatable = false, length = 10)
+    private PartType partType = PartType.NEW;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, updatable = false, length = 20)
+    private PartQuality quality = PartQuality.NEW;
+
     @Column(name = "qty_requested", nullable = false)
     private int qtyRequested;
 
@@ -82,5 +90,14 @@ public class InvTransfer {
     /** The request number shown on screen and written to the ledger, e.g. "SP-12". */
     public String requestNo() {
         return "SP-" + id;
+    }
+
+    public StockLine line() {
+        return new StockLine(partType, quality);
+    }
+
+    public void setLine(StockLine line) {
+        this.partType = line.type();
+        this.quality = line.quality();
     }
 }

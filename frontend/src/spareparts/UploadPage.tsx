@@ -2,10 +2,11 @@ import { useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import {
   apiMessage, sparePartsApi,
-  type ImportMode, type ImportPreview, type ImportResult, type ImportRowOut,
+  type ImportMode, type ImportPreview, type ImportResult, type ImportRowOut, type PartQuality, type PartType,
 } from '../api/spareParts'
 import { Badge, ErrorBanner, Field, Spinner, TextInput, card, cardTitle, ghostBtn, inputStyle, primaryBtn, td, th } from '../shell/ui'
 import { useSpareAccess } from './SpareAccessContext'
+import { QUALITY_LABEL, TYPE_LABEL, TypeQualityFields } from './stockLine'
 import { FlashBanner, Hint, Notice, mono, useFlash } from './spareUi'
 
 const MODES: { value: ImportMode; title: string; text: string }[] = [
@@ -133,7 +134,9 @@ export default function UploadPage() {
             <Hint>
               Use your sheet as it is: a header row with <span style={mono}>BRANCH</span>, <span style={mono}>PART ID</span>,{' '}
               <span style={mono}>PART DESCRIPTION</span>, <span style={mono}>CLOSING QTY</span> (or <span style={mono}>OPENING QTY</span>),{' '}
-              <span style={mono}>STORAGE BIN</span>, <span style={mono}>PRICE PER UNIT</span>. Nothing is posted until you confirm.
+              <span style={mono}>STORAGE BIN</span>, <span style={mono}>PRICE PER UNIT</span>. Optional: <span style={mono}>TYPE</span>{' '}
+              (New, Used, Float, Other; blank means New) and <span style={mono}>QUALITY</span> (New, Same as new, Good, Others,
+              Emergency use only; needed for Used). Nothing is posted until you confirm.
             </Hint>
           </div>
         </section>
@@ -165,11 +168,11 @@ export default function UploadPage() {
           </div>
 
           <div style={{ overflow: 'auto', maxHeight: 460, WebkitOverflowScrolling: 'touch', borderTop: '1px solid var(--line)' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem', minWidth: 820 }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem', minWidth: 960 }}>
               <thead>
                 <tr style={{ background: 'var(--bg)' }}>
-                  {['Row', 'Branch', 'Part ID', 'Description', 'Bin', 'Price', 'In file', 'Now → after', 'Result'].map((h, i) => (
-                    <th key={h} style={{ ...th, position: 'sticky', top: 0, background: 'var(--bg)', textAlign: i === 6 || i === 7 ? 'right' : 'left' }}>{h}</th>
+                  {['Row', 'Branch', 'Part ID', 'Description', 'Type', 'Quality', 'Bin', 'Price', 'In file', 'Now → after', 'Result'].map((h, i) => (
+                    <th key={h} style={{ ...th, position: 'sticky', top: 0, background: 'var(--bg)', textAlign: i === 8 || i === 9 ? 'right' : 'left' }}>{h}</th>
                   ))}
                 </tr>
               </thead>
@@ -222,6 +225,9 @@ function PreviewRow({ r }: { r: ImportRowOut }) {
       <td style={{ ...td, ...mono }}>{r.branchCode || '—'}</td>
       <td style={{ ...td, ...mono, fontWeight: 700 }}>{r.partCode || '—'}</td>
       <td style={{ ...td, maxWidth: 220 }}>{r.description || <span style={{ color: 'var(--faint)' }}>—</span>}</td>
+      {/* a refused row shows what the sheet said; a good one what will be posted */}
+      <td style={td}>{TYPE_LABEL[r.partType as PartType] ?? (r.partType || '—')}</td>
+      <td style={td}>{QUALITY_LABEL[r.quality as PartQuality] ?? (r.quality || '—')}</td>
       <td style={{ ...td, ...mono }}>{r.bin || '—'}</td>
       <td style={{ ...td, textAlign: 'right' }}>{r.unitPrice || '—'}</td>
       <td style={{ ...td, textAlign: 'right', fontWeight: 700 }}>{r.quantity || '—'}</td>
@@ -245,6 +251,8 @@ function AddPartCard(props: { myBranches: { id: number; code: string; name: stri
   const [bin, setBin] = useState('')
   const [price, setPrice] = useState('')
   const [quantity, setQuantity] = useState('1')
+  const [type, setType] = useState<PartType>('NEW')
+  const [quality, setQuality] = useState<PartQuality | ''>('NEW')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
 
@@ -253,15 +261,16 @@ function AddPartCard(props: { myBranches: { id: number; code: string; name: stri
     setError('')
     const q = Number(quantity)
     if (!Number.isInteger(q) || q < 0) { setError('Quantity must be a whole number, 0 or more.'); return }
+    if (quality === '') { setError('Choose the quality of this used part.'); return }
     setSaving(true)
     try {
       await sparePartsApi.addPart({
         branchId, partCode: code.trim(), description: description.trim(), bin: bin.trim() || undefined,
-        unitPrice: price.trim() === '' ? null : Number(price), quantity: q,
+        unitPrice: price.trim() === '' ? null : Number(price), quantity: q, partType: type, quality,
       })
       const branch = props.myBranches.find((b) => b.id === branchId)?.code ?? ''
       props.onDone(`Added ${q} × ${code.trim().toUpperCase()} at ${branch}.`)
-      setCode(''); setDescription(''); setBin(''); setPrice(''); setQuantity('1')
+      setCode(''); setDescription(''); setBin(''); setPrice(''); setQuantity('1'); setType('NEW'); setQuality('NEW')
     } catch (err) {
       setError(apiMessage(err, 'Could not add this part.'))
     } finally {
@@ -285,6 +294,7 @@ function AddPartCard(props: { myBranches: { id: number; code: string; name: stri
             <input value={code} onChange={(e) => setCode(e.target.value)} required maxLength={40} placeholder="e.g. IA306245" style={{ ...inputStyle, ...mono }} />
           </Field>
           <Field label="Description"><TextInput value={description} onChange={setDescription} required maxLength={255} /></Field>
+          <TypeQualityFields type={type} quality={quality} onChange={(t, q) => { setType(t); setQuality(q) }} />
           <Field label="Storage bin" hint="Optional"><TextInput value={bin} onChange={setBin} maxLength={60} placeholder="e.g. BOX-2" /></Field>
           <Field label="Price per unit (₹)" hint="Optional">
             <input type="number" min={0} step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} style={inputStyle} />

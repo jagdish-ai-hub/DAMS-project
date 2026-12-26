@@ -2,6 +2,7 @@ import { useMemo, useState, type FormEvent } from 'react'
 import { apiMessage, sparePartsApi, type SpareBranch, type StockRow } from '../api/spareParts'
 import { ErrorBanner, Field, TextInput, ghostBtn, inputStyle, primaryBtn, Spinner } from '../shell/ui'
 import { Hint, PartPicker, mono } from './spareUi'
+import { floatLines, lineKey, lineLabel, sellable } from './stockLine'
 
 /**
  * Use a spare on a job card: the branch quantity goes down. The job card number is typed (Eicher's own number). The server
@@ -25,7 +26,12 @@ export default function BillForm(props: {
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
 
-  const held = useMemo(() => part?.cells.find((c) => c.branchId === branchId)?.quantity ?? 0, [part, branchId])
+  const [chosen, setChosen] = useState('')
+  // Only stock that may be sold is offered: float is lent, never billed.
+  const lines = useMemo(() => sellable(part?.cells ?? [], branchId), [part, branchId])
+  const line = lines.find((c) => lineKey(c) === chosen) ?? lines[0]
+  const held = line?.quantity ?? 0
+  const floatHeld = floatLines(part?.cells ?? [], branchId).reduce((n, c) => n + c.quantity, 0)
   const branchCode = props.myBranches.find((b) => b.id === branchId)?.code ?? ''
   const qty = Number(quantity)
 
@@ -35,10 +41,11 @@ export default function BillForm(props: {
     if (!part) { setError('Pick the part first.'); return }
     if (!Number.isInteger(qty) || qty < 1) { setError('Quantity must be a whole number, 1 or more.'); return }
     if (qty > held) { setError(`${branchCode} holds ${held} of ${part.partCode}, so ${qty} cannot be used.`); return }
+    if (!line) { setError(`${branchCode} holds 0 of ${part.partCode} that can be used.`); return }
     setSaving(true)
     try {
       const { data } = await sparePartsApi.bill({
-        branchId, partId: part.partId, quantity: qty, jobCardNo: jobCard.trim(),
+        branchId, partId: part.partId, partType: line.partType, quality: line.quality, quantity: qty, jobCardNo: jobCard.trim(),
         vehicleNo: vehicle.trim() || undefined, note: note.trim() || undefined,
       })
       props.onDone(`Used ${qty} × ${part.partCode} on job card ${jobCard.trim()}. ${branchCode} now holds ${data.quantityAfter}.`)
@@ -63,13 +70,21 @@ export default function BillForm(props: {
       </Field>
       {part && (
         <Hint>
-          <strong>{branchCode}</strong> holds <strong>{held}</strong> of this part
+          <strong>{branchCode}</strong> holds <strong>{held}</strong> of this part{line && lines.length === 1 && lineKey(line) !== 'NEW/NEW' && <> ({lineLabel(line)})</>}
           {part.cells.some((c) => c.branchId !== branchId && c.quantity > 0) && (
-            <> · other branches: {part.cells.filter((c) => c.branchId !== branchId && c.quantity > 0)
-              .map((c) => `${props.allBranches.find((b) => b.id === c.branchId)?.code ?? c.branchId} ${c.quantity}`).join(', ')}</>
+            <> · other branches: {props.allBranches.filter((b) => b.id !== branchId)
+              .map((b) => ({ code: b.code, qty: part.cells.reduce((n, c) => (c.branchId === b.id ? n + c.quantity : n), 0) }))
+              .filter((b) => b.qty > 0).map((b) => `${b.code} ${b.qty}`).join(', ')}</>
           )}
-          .
+          .{floatHeld > 0 && <> {floatHeld} float cannot be used on a job card.</>}
         </Hint>
+      )}
+      {lines.length > 1 && (
+        <Field label="Which stock?">
+          <select value={line ? lineKey(line) : ''} onChange={(e) => setChosen(e.target.value)} style={inputStyle}>
+            {lines.map((c) => <option key={lineKey(c)} value={lineKey(c)}>{lineLabel(c)} — {c.quantity}{c.bin ? ` · ${c.bin}` : ''}</option>)}
+          </select>
+        </Field>
       )}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
         <Field label="Quantity">

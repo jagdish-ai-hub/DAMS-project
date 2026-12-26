@@ -31,13 +31,21 @@ public class InvMovement {
     private Long partId;
 
     @Enumerated(EnumType.STRING)
+    @Column(name = "part_type", nullable = false, updatable = false, length = 10)
+    private PartType partType = PartType.NEW;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, updatable = false, length = 20)
+    private PartQuality quality = PartQuality.NEW;
+
+    @Enumerated(EnumType.STRING)
     @Column(name = "movement_type", nullable = false, updatable = false, length = 20)
     private MovementType movementType;
 
     @Column(name = "qty_change", nullable = false, updatable = false)
     private int qtyChange;
 
-    /** The branch quantity right after this row. */
+    /** The quantity of this line (branch + part + type + quality) right after this row. */
     @Column(name = "qty_after", nullable = false, updatable = false)
     private int qtyAfter;
 
@@ -66,4 +74,13 @@ public class InvMovement {
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
+
+    public StockLine line() {
+        return new StockLine(partType, quality);
+    }
+
+    public void setLine(StockLine line) {
+        this.partType = line.type();
+        this.quality = line.quality();
+    }
 }

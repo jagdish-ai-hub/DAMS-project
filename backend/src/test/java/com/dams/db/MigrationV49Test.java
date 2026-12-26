@@ -1,5 +1,7 @@
 package com.dams.db;
 
+import com.dams.spareparts.entity.PartQuality;
+import com.dams.spareparts.entity.PartType;
 import com.dams.spareparts.repository.InvStockRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -98,16 +100,17 @@ class MigrationV49Test {
     void insertIfAbsent_createsTheZeroRowOnce_andNeverFailsTheSecondTime() {
         long part = part("MF450155");
 
-        assertThat(stock.insertIfAbsent(1L, branch(), part)).isEqualTo(1);
-        assertThat(stock.insertIfAbsent(1L, branch(), part)).isZero();     // ON CONFLICT DO NOTHING: no error, no second row
+        assertThat(stock.insertIfAbsent(1L, branch(), part, "NEW", "NEW")).isEqualTo(1);
+        assertThat(stock.insertIfAbsent(1L, branch(), part, "NEW", "NEW")).isZero();     // ON CONFLICT DO NOTHING: no error, no second row
+        assertThat(stock.insertIfAbsent(1L, branch(), part, "USED", "GOOD")).isEqualTo(1);   // rev 106: another line of the same part
 
-        assertThat(stock.findLocked(1L, branch(), part)).hasValueSatisfying(s -> assertThat(s.getQuantity()).isZero());
+        assertThat(stock.findLocked(1L, branch(), part, PartType.NEW, PartQuality.NEW)).hasValueSatisfying(s -> assertThat(s.getQuantity()).isZero());
     }
 
     @Test
     void aQuantityBelowZero_isRefusedByTheDatabaseItself() {
         long part = part("MF450155");
-        stock.insertIfAbsent(1L, branch(), part);
+        stock.insertIfAbsent(1L, branch(), part, "NEW", "NEW");
 
         assertThatThrownBy(() -> jdbc.update("update inv_stock set quantity = -1 where part_id = ?", part))
             .isInstanceOf(DataIntegrityViolationException.class);
@@ -117,7 +120,7 @@ class MigrationV49Test {
     // statement in the same (rolled-back) test transaction would fail with "current transaction is aborted".
 
     @Test
-    void aBranchHoldsAPartOnce() {
+    void aBranchHoldsEachLineOfAPartOnce() {
         long part = part("MF450155");
         jdbc.update("insert into inv_stock (org_id, branch_id, part_id, quantity) values (1, ?, ?, 1)", branch(), part);
 

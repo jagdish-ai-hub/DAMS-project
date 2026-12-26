@@ -28,7 +28,7 @@ export default function OverviewPage() {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12 }}>
-          {[0, 1, 2, 3].map((i) => <Skeleton key={i} height={92} radius={10} />)}
+          {[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} height={92} radius={10} />)}
         </div>
         <Skeleton height={220} radius={10} />
       </div>
@@ -47,6 +47,8 @@ export default function OverviewPage() {
         <Tile label="Requests open" value={String(open)} note={`${data.requestCounts.SENT} on the road`} accent="var(--amber)" to="/app/spare-parts/requests" />
         <Tile label="Billed this month" value={String(data.branches.reduce((n, b) => n + b.unitsBilledThisMonth, 0))}
           note={`${totalBills} ${totalBills === 1 ? 'bill' : 'bills'}`} accent="var(--purple)" to="/app/spare-parts/history" />
+        <Tile label="Float out" value={String(data.floatUnitsOut)} note={data.floatsOverdue > 0 ? `${data.floatsOverdue} overdue` : 'none overdue'}
+          accent={data.floatsOverdue > 0 ? 'var(--red)' : 'var(--amber)'} to="/app/spare-parts/float" />
       </div>
 
       <section style={{ ...card, padding: 0, overflow: 'hidden' }}>

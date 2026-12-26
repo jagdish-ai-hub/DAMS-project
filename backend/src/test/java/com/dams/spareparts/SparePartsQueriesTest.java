@@ -10,6 +10,8 @@ import com.dams.spareparts.entity.InvPart;
 import com.dams.spareparts.entity.InvStock;
 import com.dams.spareparts.entity.InvTransfer;
 import com.dams.spareparts.entity.MovementType;
+import com.dams.spareparts.entity.PartQuality;
+import com.dams.spareparts.entity.PartType;
 import com.dams.spareparts.entity.TransferStatus;
 import com.dams.spareparts.repository.InvJobCardLookupRepository;
 import com.dams.spareparts.repository.InvMovementRepository;
@@ -67,6 +69,33 @@ class SparePartsQueriesTest {
     @Autowired private InvTransferRepository transfers;
     @Autowired private InvJobCardLookupRepository jobCardLookup;
     @Autowired private JobCardRepository jobCards;
+    @Autowired private com.dams.spareparts.repository.InvFloatIssueRepository floats;
+
+    @Test
+    void findOpen_keepsOnlyFloatsWithSomethingStillOut() {
+        floatRow(3, 1, 0);      // two still out
+        floatRow(2, 2, 0);      // all back
+        floatRow(2, 1, 1);      // one back, one written off
+
+        assertThat(floats.findOpen(ORG)).extracting(f -> f.outstanding()).containsExactly(2);
+        assertThat(floats.findOpen(OTHER_ORG)).isEmpty();
+    }
+
+    private void floatRow(int quantity, int returned, int lost) {
+        var f = new com.dams.spareparts.entity.InvFloatIssue();
+        f.setOrgId(ORG);
+        f.setBranchId(OOB);
+        f.setPartId(1L);
+        f.setQuality(PartQuality.EMERGENCY_ONLY);
+        f.setQuantity(quantity);
+        f.setIssuedTo("Showroom");
+        f.setQtyReturned(returned);
+        f.setQtyLost(lost);
+        if (lost > 0) {
+            f.setLostReason("broken");
+        }
+        floats.save(f);
+    }
 
     @Test
     void search_matchesCodeOrDescription_ignoringCase_andLeavesOtherOrganizationsOut() {
@@ -84,9 +113,10 @@ class SparePartsQueriesTest {
         InvPart washer = part(ORG, "MF450155", "PLAIN WASHER", "25");
         stockRow(OOB, washer, 6);
 
-        assertThat(stock.findLocked(ORG, OOB, washer.getId())).hasValueSatisfying(s -> assertThat(s.getQuantity()).isEqualTo(6));
-        assertThat(stock.findLocked(ORG, OOJ, washer.getId())).isEmpty();
-        assertThat(stock.findLocked(OTHER_ORG, OOB, washer.getId())).isEmpty();      // another dealership cannot lock it
+        assertThat(stock.findLocked(ORG, OOB, washer.getId(), PartType.NEW, PartQuality.NEW)).hasValueSatisfying(s -> assertThat(s.getQuantity()).isEqualTo(6));
+        assertThat(stock.findLocked(ORG, OOJ, washer.getId(), PartType.NEW, PartQuality.NEW)).isEmpty();
+        assertThat(stock.findLocked(ORG, OOB, washer.getId(), PartType.USED, PartQuality.GOOD)).isEmpty();
+        assertThat(stock.findLocked(OTHER_ORG, OOB, washer.getId(), PartType.NEW, PartQuality.NEW)).isEmpty();      // another dealership cannot lock it
     }
 
     @Test
@@ -95,6 +125,13 @@ class SparePartsQueriesTest {
         InvPart fender = part(ORG, "IA309072", "Fender", "3885");
         stockRow(OOB, washer, 6);
         stockRow(OOB, fender, 1);
+        InvStock used = new InvStock();    // a second line of the washer: more units, not another part
+        used.setOrgId(ORG);
+        org.springframework.test.util.ReflectionTestUtils.setField(used, "branchId", OOB);
+        org.springframework.test.util.ReflectionTestUtils.setField(used, "partId", washer.getId());
+        used.setLine(new com.dams.spareparts.entity.StockLine(PartType.USED, PartQuality.GOOD));
+        used.setQuantity(2);
+        stock.save(used);
         stockRow(OOJ, fender, 0);          // known part, none held: not counted
 
         List<Object[]> totals = stock.branchTotals(ORG);
@@ -102,9 +139,9 @@ class SparePartsQueriesTest {
         assertThat(totals).hasSize(1);
         Object[] oob = totals.get(0);
         assertThat(oob[0]).isEqualTo(OOB);
-        assertThat(((Number) oob[1]).intValue()).isEqualTo(2);                         // parts held
-        assertThat(((Number) oob[2]).longValue()).isEqualTo(7);                        // units
-        assertThat(new BigDecimal(oob[3].toString())).isEqualByComparingTo("4035");    // 6 x 25 + 1 x 3885
+        assertThat(((Number) oob[1]).intValue()).isEqualTo(2);                         // parts held, not stock lines
+        assertThat(((Number) oob[2]).longValue()).isEqualTo(9);                        // units
+        assertThat(new BigDecimal(oob[3].toString())).isEqualByComparingTo("4085");    // (6 + 2) x 25 + 1 x 3885
     }
 
     @Test

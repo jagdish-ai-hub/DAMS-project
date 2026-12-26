@@ -1,5 +1,7 @@
 package com.dams.spareparts.service;
 
+import com.dams.spareparts.repository.InvBinChangeRepository;
+import com.dams.spareparts.repository.InvFloatIssueRepository;
 import com.dams.spareparts.repository.InvImportRepository;
 import com.dams.spareparts.repository.InvMovementRepository;
 import com.dams.spareparts.repository.InvPartCodeHistoryRepository;
@@ -35,6 +37,8 @@ public class SparePartsPurgeService {
     private final InvPartCodeHistoryRepository codeHistoryRepo;
     private final InvTransferCostRepository costRepo;
     private final InvTransferEventRepository eventRepo;
+    private final InvFloatIssueRepository floatRepo;
+    private final InvBinChangeRepository binRepo;
 
     public SparePartsPurgeService(InvMovementRepository movementRepo,
                                   InvTransferRepository transferRepo,
@@ -44,7 +48,11 @@ public class SparePartsPurgeService {
                                   InvPartRepository partRepo,
                                   InvPartCodeHistoryRepository codeHistoryRepo,
                                   InvTransferCostRepository costRepo,
-                                  InvTransferEventRepository eventRepo) {
+                                  InvTransferEventRepository eventRepo,
+                                  InvFloatIssueRepository floatRepo,
+                                  InvBinChangeRepository binRepo) {
+        this.floatRepo = floatRepo;
+        this.binRepo = binRepo;
         this.movementRepo = movementRepo;
         this.transferRepo = transferRepo;
         this.importRepo = importRepo;
@@ -66,6 +74,8 @@ public class SparePartsPurgeService {
     @Transactional
     public void purge(long orgId) {
         long movements = movementRepo.deleteByOrgId(orgId);
+        long floats = floatRepo.deleteByOrgId(orgId);
+        long binChanges = binRepo.deleteByOrgId(orgId);
         long events = eventRepo.deleteByOrgId(orgId);
         long costs = costRepo.deleteByOrgId(orgId);
         long transfers = transferRepo.deleteByOrgId(orgId);
@@ -74,7 +84,7 @@ public class SparePartsPurgeService {
         long permissions = permissionRepo.deleteByOrgId(orgId);
         long codeHistory = codeHistoryRepo.deleteByOrgId(orgId);
         long parts = partRepo.deleteByOrgId(orgId);
-        log.info("Spare Parts purge: orgId={} deleted movements={} transfers={} imports={} stock={} permissions={} parts={} requestEvents={} transportCosts={} codeHistory={}",
-            orgId, movements, transfers, imports, stock, permissions, parts, events, costs, codeHistory);
+        log.info("Spare Parts purge: orgId={} deleted movements={} transfers={} imports={} stock={} permissions={} parts={} requestEvents={} transportCosts={} codeHistory={} floats={} binChanges={}",
+            orgId, movements, transfers, imports, stock, permissions, parts, events, costs, codeHistory, floats, binChanges);
     }
 }

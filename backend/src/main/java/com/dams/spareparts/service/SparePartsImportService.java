@@ -13,6 +13,9 @@ import com.dams.spareparts.entity.InvImport;
 import com.dams.spareparts.entity.InvPart;
 import com.dams.spareparts.entity.InvStock;
 import com.dams.spareparts.entity.MovementType;
+import com.dams.spareparts.entity.PartQuality;
+import com.dams.spareparts.entity.PartType;
+import com.dams.spareparts.entity.StockLine;
 import com.dams.spareparts.entity.SparePermission;
 import com.dams.spareparts.repository.InvImportRepository;
 import com.dams.spareparts.repository.InvPartRepository;
@@ -46,6 +49,9 @@ import java.util.stream.Collectors;
  * OPENING QTY, STORAGE BIN, PRICE PER UNIT, TOTAL PRICE, BILLED QTY, JOB CARD, CLOSING QTY. The header row is
  * found by name, wherever it sits, and the stock quantity is CLOSING QTY (what is in the godown now), falling
  * back to OPENING QTY. A row's quantity never reaches the stock list except through the ledger.
+ *
+ * Two optional columns, TYPE and QUALITY (rev 106), say which line of the branch a row belongs to. A blank type means
+ * New, so the sheet without these columns still works and only ever touches New stock.
  */
 @Service
 public class SparePartsImportService {
@@ -155,6 +161,7 @@ public class SparePartsImportService {
             boolean add = request.mode() == ImportMode.ADD;
             ledger.post(new StockLedgerService.Posting(
                 caller.orgId(), branches.get(SparePartsText.normalizeBranchCode(row.branchCode())).getId(), part.getId(),
+                lineOf(row.partType(), row.quality()),
                 add ? MovementType.UPLOAD_ADD : MovementType.UPLOAD_SET,
                 add ? quantity : null, add ? null : quantity,
                 row.bin(), null, null, truncate(note.toString(), 500), header.getId(), null, caller.userId()));
@@ -235,6 +242,8 @@ public class SparePartsImportService {
         int price = column(header, "PRICE PER UNIT", "UNIT PRICE", "PRICE");
         int billed = column(header, "BILLED QTY");
         int jobCard = column(header, "JOB CARD", "JOB CARD NO");
+        int type = column(header, "TYPE", "PART TYPE", "STOCK TYPE", "STORE TYPE");
+        int quality = column(header, "QUALITY", "CONDITION");
 
         List<String> missing = new ArrayList<>();
         if (branch < 0) missing.add("BRANCH");
@@ -257,7 +266,8 @@ public class SparePartsImportService {
                 SparePartsText.cleanNumberText(row.cell(quantity)),
                 SparePartsText.cleanNumberText(row.cell(price)),
                 SparePartsText.cleanNumberText(row.cell(billed)),
-                SparePartsText.cleanNumberText(row.cell(jobCard))));
+                SparePartsText.cleanNumberText(row.cell(jobCard)),
+                row.cell(type).trim(), row.cell(quality).trim()));
             if (rows.size() > MAX_ROWS) {
                 throw DamsException.badRequest("One upload can hold up to " + MAX_ROWS + " rows. Split the file and upload it in parts.");
             }
@@ -326,6 +336,9 @@ public class SparePartsImportService {
         Integer result = null;
         String error = null;
         int quantity = 0;
+        StockLine line = null;
+        String typeText = nullToEmpty(in.partType()).trim();
+        String qualityText = nullToEmpty(in.quality()).trim();
 
         Branch branch = branches.get(branchCode);
         if (partCode.isEmpty()) {
@@ -346,7 +359,11 @@ public class SparePartsImportService {
                 if (!SparePartsText.isBlank(in.unitPrice())) {
                     SparePartsText.parsePrice(in.unitPrice());
                 }
-            } catch (IllegalArgumentException e) {
+                line = lineOf(typeText, qualityText);
+                // What will be posted is shown back as the two enum names, so the screen and the re-check agree.
+                typeText = line.type().name();
+                qualityText = line.quality().name();
+            } catch (IllegalArgumentException | DamsException e) {
                 error = e.getMessage();
             }
         }
@@ -361,19 +378,19 @@ public class SparePartsImportService {
         }
         if (error == null) {
             // An earlier ID and the current ID of one part are the same line: key on the part when it exists.
-            String key = branch.getId() + "|" + (existing != null ? "#" + existing.getId() : partCode);
+            String key = branch.getId() + "|" + (existing != null ? "#" + existing.getId() : partCode) + "|" + line.type() + "|" + line.quality();
             Integer firstRow = firstRowOfKey.putIfAbsent(key, rowNumber);
             if (firstRow != null) {
-                error = "Same branch and part as row " + firstRow + "; list each part once per branch";
+                error = "Same branch, part, type and quality as row " + firstRow + "; list each only once";
             }
         }
         if (error == null) {
-            current = existing == null ? 0 : quantities.getOrDefault(branch.getId() + "|" + existing.getId(), 0);
+            current = existing == null ? 0 : quantities.getOrDefault(lineKey(branch.getId(), existing.getId(), line.type(), line.quality()), 0);
             result = mode == ImportMode.ADD ? current + quantity : quantity;
         }
         return new ImportRowOut(rowNumber, branchCode, partCode, nullToEmpty(in.description()).trim(),
             nullToEmpty(in.bin()).trim(), nullToEmpty(in.quantity()).trim(), nullToEmpty(in.unitPrice()).trim(),
-            nullToEmpty(in.billedQty()).trim(), nullToEmpty(in.jobCard()).trim(),
+            nullToEmpty(in.billedQty()).trim(), nullToEmpty(in.jobCard()).trim(), typeText, qualityText,
             current, result, existing == null, error);
     }
 
@@ -396,7 +413,15 @@ public class SparePartsImportService {
         return byCode;
     }
 
-    /** "branchId|partId" -> quantity, for the parts that already exist. */
+    private static StockLine lineOf(String type, String quality) {
+        return StockLine.of(PartType.parse(type), PartQuality.parse(quality));
+    }
+
+    private static String lineKey(Long branchId, Long partId, PartType type, PartQuality quality) {
+        return branchId + "|" + partId + "|" + type + "|" + quality;
+    }
+
+    /** Line key -> quantity, for the parts that already exist. */
     private Map<String, Integer> currentQuantities(Long orgId, java.util.Collection<InvPart> parts) {
         Map<String, Integer> out = new HashMap<>();
         if (parts.isEmpty()) {
@@ -404,7 +429,7 @@ public class SparePartsImportService {
         }
         Set<Long> ids = parts.stream().map(InvPart::getId).collect(Collectors.toSet());
         for (InvStock s : stockRepo.findByOrgIdAndPartIdIn(orgId, ids)) {
-            out.put(s.getBranchId() + "|" + s.getPartId(), s.getQuantity());
+            out.put(lineKey(s.getBranchId(), s.getPartId(), s.getPartType(), s.getQuality()), s.getQuantity());
         }
         return out;
     }

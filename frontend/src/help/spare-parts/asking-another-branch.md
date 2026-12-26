@@ -6,7 +6,7 @@ If your branch does not have a part but another one does, ask for it here instea
 
 1. Open **Spare Parts → Requests** and click **+ New request**, or click **Ask a branch** on the part's row in Stock.
 2. Search the part. Only parts that some branch holds are offered.
-3. Choose **which branch to ask**. You see what each one holds.
+3. Choose **which branch to ask**, and which of its stock (New, Used, Float…). You see what each one holds.
 4. Enter the **quantity**, and the **job card number** if the part is for a job.
 5. Click **Send request**.
 

@@ -20,7 +20,13 @@ export interface SpareAccess {
   branches: SpareBranch[]
 }
 
+/** What kind of stock a line is. FLOAT is lent to the showroom: issued and returned, never billed. */
+export type PartType = 'NEW' | 'USED' | 'FLOAT' | 'OTHER'
+export type PartQuality = 'NEW' | 'SAME_AS_NEW' | 'GOOD' | 'OTHERS' | 'EMERGENCY_ONLY'
+
 export type SparePermissionKey =
+  | 'FLOAT_ISSUE'
+  | 'CHANGE_BIN'
   | 'BILL_PART'
   | 'RAISE_REQUEST'
   | 'SEND_RECEIVE'
@@ -33,6 +39,8 @@ export interface StockCell {
   branchId: number
   quantity: number
   bin: string | null
+  partType: PartType
+  quality: PartQuality
 }
 
 export interface StockRow {
@@ -46,6 +54,8 @@ export interface StockRow {
   totalValue: number
   /** IDs this part carried before (oldest first): searchable like the current one. */
   earlierCodes: string[]
+  /** Float units of this part currently out with the showroom (any branch). */
+  floatOut: number
 }
 
 export interface StockPage {
@@ -66,6 +76,8 @@ export interface ImportRowIn {
   unitPrice: string
   billedQty: string
   jobCard: string
+  partType: string
+  quality: string
 }
 
 export interface ImportRowOut extends ImportRowIn {
@@ -107,6 +119,9 @@ export type MovementType =
   | 'BILLED'
   | 'TRANSFER_OUT'
   | 'TRANSFER_IN'
+  | 'FLOAT_ISSUE'
+  | 'FLOAT_RETURN'
+  | 'RECLASSIFY'
 
 export interface MovementRow {
   id: number
@@ -124,6 +139,8 @@ export interface MovementRow {
   note: string | null
   userName: string
   actingRole: string | null
+  partType: PartType
+  quality: PartQuality
 }
 
 export type TransferStatus = 'REQUESTED' | 'SENT' | 'RECEIVED' | 'DECLINED' | 'CANCELLED'
@@ -164,6 +181,8 @@ export interface TransferRow {
   canEditAll: boolean
   canUse: boolean
   canAddCost: boolean
+  partType: PartType
+  quality: PartQuality
 }
 
 export interface TransferCostRow {
@@ -226,6 +245,45 @@ export interface SpareDashboard {
   totalValue: number
   requestCounts: Record<TransferStatus, number>
   recent: MovementRow[]
+  floatUnitsOut: number
+  floatsOverdue: number
+}
+
+export interface BinChangeRow {
+  id: number
+  branchCode: string
+  partType: PartType
+  quality: PartQuality
+  oldBin: string | null
+  newBin: string | null
+  userName: string
+  changedAt: string
+}
+
+export interface FloatRow {
+  id: number
+  floatNo: string
+  branchId: number
+  branchCode: string
+  partId: number
+  partCode: string
+  description: string
+  quality: PartQuality
+  quantity: number
+  qtyReturned: number
+  qtyLost: number
+  qtyOut: number
+  issuedTo: string
+  purpose: string | null
+  expectedReturn: string | null
+  issuedByName: string | null
+  issuedAt: string
+  lostReason: string | null
+  closedByName: string | null
+  closedAt: string | null
+  overdue: boolean
+  canReturn: boolean
+  canClose: boolean
 }
 
 const BASE = '/api/v1/spare-parts'
@@ -235,9 +293,12 @@ export const sparePartsApi = {
     return api.get<SpareAccess>(`${BASE}/access`)
   },
 
-  stock(params: { q?: string; branchId?: number | null; inStockOnly?: boolean }) {
+  stock(params: { q?: string; branchId?: number | null; inStockOnly?: boolean; type?: PartType | '' }) {
     return api.get<StockPage>(`${BASE}/stock`, {
-      params: { q: params.q || undefined, branchId: params.branchId ?? undefined, inStockOnly: params.inStockOnly || undefined },
+      params: {
+        q: params.q || undefined, branchId: params.branchId ?? undefined, inStockOnly: params.inStockOnly || undefined,
+        type: params.type || undefined,
+      },
     })
   },
 
@@ -264,16 +325,56 @@ export const sparePartsApi = {
     return api.post<ImportResult>(`${BASE}/imports`, { fileName, mode, rows })
   },
 
-  addPart(body: { branchId: number; partCode: string; description: string; bin?: string; unitPrice?: number | null; quantity: number }) {
+  addPart(body: {
+    branchId: number; partCode: string; description: string; bin?: string; unitPrice?: number | null; quantity: number
+    partType: PartType; quality: PartQuality
+  }) {
     return api.post<ActionResult>(`${BASE}/parts`, body)
   },
 
-  correct(body: { branchId: number; partId: number; newQuantity: number; reason: string }) {
+  correct(body: { branchId: number; partId: number; newQuantity: number; reason: string; partType: PartType; quality: PartQuality }) {
     return api.post<ActionResult>(`${BASE}/stock/correct`, body)
   },
 
-  bill(body: { branchId: number; partId: number; quantity: number; jobCardNo: string; vehicleNo?: string; note?: string }) {
+  bill(body: {
+    branchId: number; partId: number; quantity: number; jobCardNo: string; vehicleNo?: string; note?: string
+    partType: PartType; quality: PartQuality
+  }) {
     return api.post<ActionResult>(`${BASE}/bills`, body)
+  },
+
+  changeBin(body: { branchId: number; partId: number; partType: PartType; quality: PartQuality; bin: string }) {
+    return api.post<ActionResult>(`${BASE}/stock/bin`, body)
+  },
+
+  reclassify(body: {
+    branchId: number; partId: number; partType: PartType; quality: PartQuality
+    toType: PartType; toQuality: PartQuality; quantity: number; reason: string; bin?: string
+  }) {
+    return api.post<ActionResult>(`${BASE}/stock/reclassify`, body)
+  },
+
+  binHistory(partId: number) {
+    return api.get<BinChangeRow[]>(`${BASE}/parts/${partId}/bin-history`)
+  },
+
+  floats(open: boolean) {
+    return api.get<FloatRow[]>(`${BASE}/float-issues`, { params: { open: open || undefined } })
+  },
+
+  issueFloat(body: {
+    branchId: number; partId: number; quality: PartQuality; quantity: number
+    issuedTo: string; purpose?: string; expectedReturn?: string
+  }) {
+    return api.post<FloatRow>(`${BASE}/float-issues`, body)
+  },
+
+  returnFloat(id: number, body: { quantity: number; bin?: string; note?: string }) {
+    return api.post<FloatRow>(`${BASE}/float-issues/${id}/return`, body)
+  },
+
+  closeFloat(id: number, reason: string) {
+    return api.post<FloatRow>(`${BASE}/float-issues/${id}/close-not-returned`, { reason })
   },
 
   transfers(params: { status?: TransferStatus | ''; branchId?: number | null } = {}) {
@@ -282,7 +383,10 @@ export const sparePartsApi = {
     })
   },
 
-  createTransfer(body: { fromBranchId: number; toBranchId: number; partId: number; quantity: number; jobCardNo?: string; note?: string }) {
+  createTransfer(body: {
+    fromBranchId: number; toBranchId: number; partId: number; quantity: number; jobCardNo?: string; note?: string
+    partType: PartType; quality: PartQuality
+  }) {
     return api.post<TransferRow>(`${BASE}/transfers`, body)
   },
 
