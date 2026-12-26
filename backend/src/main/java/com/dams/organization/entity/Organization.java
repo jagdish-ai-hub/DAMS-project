@@ -52,6 +52,10 @@ public class Organization {
     @Column(name = "spare_parts_enabled", nullable = false)
     private boolean sparePartsEnabled = false;
 
+    /** rev 107 — receipt auto-fill from an invoice PDF, a trial switched by Super Admin. Default OFF. */
+    @Column(name = "receipt_autofill_enabled", nullable = false)
+    private boolean receiptAutofillEnabled = false;
+
     @Column(nullable = false)
     private boolean active = true;
 

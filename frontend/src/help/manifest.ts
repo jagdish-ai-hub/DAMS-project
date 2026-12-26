@@ -17,6 +17,7 @@ export const HELP_MANIFEST: Record<HelpRole, HelpEntry[]> = {
     { slug: 'where-is-my-entry', title: 'Where is my entry — and what’s next?' },
     { slug: 'finding-a-customer', title: 'Finding a customer' },
     { slug: 'creating-a-receipt', title: 'Creating a receipt' },
+    { slug: 'filling-from-an-invoice', title: 'Filling a receipt from an invoice PDF' },
     { slug: 'adding-a-payment', title: 'Adding a payment' },
     { slug: 'recording-an-expense', title: 'Recording an expense' },
     { slug: 'cash-in-and-out', title: 'Cash in and out' },

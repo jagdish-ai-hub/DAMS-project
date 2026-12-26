@@ -584,8 +584,8 @@ public class InvoiceExtractor {
             {"spares_total", "Spare Sub Total \\(with Tax\\)\\s+([\\d,]+\\.\\d\\d)"},
             {"lube_total", "Lubes Spare Sub Total \\(with Tax\\)\\s+([\\d,]+\\.\\d\\d)"},
             {"labour_total", "Labour Spare Sub Total \\(with Tax\\)\\s+([\\d,]+\\.\\d\\d)"},
-            {"invoice_amount", "(?m)^\\s*Invoice Amount\\s+([\\d,]+(?:\\.\\d\\d)?)\\s*$"},
-            {"net_payable", "Net Payable Amount\\s+([\\d,]+(?:\\.\\d\\d)?)"}};
+            {"invoice_amount", "(?m)^\\s*Invoice Amount\\s+([\\d,]+(?:\\.\\d{1,2})?)\\s*$"},
+            {"net_payable", "Net Payable Amount\\s+([\\d,]+(?:\\.\\d{1,2})?)"}};
         for (String[] p : pats) {
             Matcher m = Pattern.compile(p[1]).matcher(text);
             t.put(p[0], m.find() ? num(m.group(1)) : null);

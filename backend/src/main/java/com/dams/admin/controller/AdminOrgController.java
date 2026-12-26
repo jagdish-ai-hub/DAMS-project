@@ -1,6 +1,8 @@
 package com.dams.admin.controller;
 
 import com.dams.admin.service.AdminOrgService;
+import com.dams.receiptautofill.dto.AutofillDtos;
+import com.dams.receiptautofill.service.ReceiptAutofillService;
 import com.dams.organization.entity.Organization;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -33,8 +35,11 @@ public class AdminOrgController {
 
     private final AdminOrgService adminOrgService;
 
-    public AdminOrgController(AdminOrgService adminOrgService) {
+    private final ReceiptAutofillService autofillService;
+
+    public AdminOrgController(AdminOrgService adminOrgService, ReceiptAutofillService autofillService) {
         this.adminOrgService = adminOrgService;
+        this.autofillService = autofillService;
     }
 
     @GetMapping
@@ -62,13 +67,14 @@ public class AdminOrgController {
     }
 
     @PatchMapping("/{id}")
-    @Operation(summary = "Toggle organization active status and/or the Spare Parts module switch")
+    @Operation(summary = "Toggle organization active status, the Spare Parts switch and/or the receipt auto-fill trial")
     public ResponseEntity<Organization> patch(
             @PathVariable Long id,
             @RequestBody Map<String, Boolean> body) {
         Boolean active = body.get("active");
         Boolean sparePartsEnabled = body.get("sparePartsEnabled");
-        if (active == null && sparePartsEnabled == null) {
+        Boolean receiptAutofillEnabled = body.get("receiptAutofillEnabled");
+        if (active == null && sparePartsEnabled == null && receiptAutofillEnabled == null) {
             return ResponseEntity.badRequest().build();
         }
         Organization org = null;
@@ -78,7 +84,16 @@ public class AdminOrgController {
         if (sparePartsEnabled != null) {
             org = adminOrgService.setSparePartsEnabled(id, sparePartsEnabled);
         }
+        if (receiptAutofillEnabled != null) {
+            org = adminOrgService.setReceiptAutofillEnabled(id, receiptAutofillEnabled);
+        }
         return ResponseEntity.ok(org);
+    }
+
+    @GetMapping("/{id}/receipt-autofill-stats")
+    @Operation(summary = "How the receipt auto-fill trial is going for one organization")
+    public AutofillDtos.Stats receiptAutofillStats(@PathVariable Long id) {
+        return autofillService.stats(id);
     }
 
     @DeleteMapping("/{id}")

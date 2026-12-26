@@ -1,9 +1,22 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { adminApi, type Organization, type OrgCreationResult } from '../api/admin'
+import { adminApi, type AutofillStats, type Organization, type OrgCreationResult } from '../api/admin'
 import {
   card, cardTitle, th, td, primaryBtn, ghostBtn, dangerBtn,
   ErrorBanner, Modal, Badge, Field, TextInput, SkeletonRows, fmtDate,
 } from '../shell/ui'
+
+type Flag = 'spare' | 'autofill'
+const FLAG_NAME: Record<Flag, string> = { spare: 'Spare Parts', autofill: 'Invoice auto-fill' }
+const FLAG_EXPLAINS: Record<Flag, { on: string; off: string }> = {
+  spare: {
+    on: 'The Owner and anyone given the Inventory Manager or Store Keeper role will see a Spare Parts menu. Nobody else sees any change.',
+    off: 'The Spare Parts menu disappears for everyone in this organization and its screens stop working. Nothing is deleted: all stock and history are kept, and it all comes back if you turn it on again.',
+  },
+  autofill: {
+    on: 'Cashiers in this organization will see “Fill from invoice PDF” on New Receipt. It is a trial: they check what was read before anything is filled.',
+    off: 'The button disappears from New Receipt. Receipts already saved are not affected.',
+  },
+}
 
 /**
  * Super Admin panel (Stage 10): list every organization, onboard a new one, toggle
@@ -25,8 +38,10 @@ export default function OrganizationsPage() {
 
   const [busyId, setBusyId] = useState<number | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<Organization | null>(null)
-  // rev 94: Spare Parts on/off needs a deliberate confirm, because turning it on in a live organization is visible to its people.
-  const [confirmSwitch, setConfirmSwitch] = useState<Organization | null>(null)
+  // rev 94: a feature switch needs a deliberate confirm, because turning it on in a live organization is visible to its people.
+  const [confirmSwitch, setConfirmSwitch] = useState<{ org: Organization; flag: Flag } | null>(null)
+  // rev 107: how the receipt auto-fill trial is going, for the organizations that have it on.
+  const [stats, setStats] = useState<Record<number, AutofillStats>>({})
 
   async function loadOrgs() {
     setLoading(true)
@@ -34,6 +49,9 @@ export default function OrganizationsPage() {
       const { data } = await adminApi.listOrganizations()
       setOrgs(data)
       setError('')
+      data.filter((o) => o.receiptAutofillEnabled).forEach((o) => {
+        adminApi.autofillStats(o.id).then((r) => setStats((prev) => ({ ...prev, [o.id]: r.data }))).catch(() => {})
+      })
     } catch {
       setError('Could not load organizations.')
     } finally {
@@ -68,14 +86,15 @@ export default function OrganizationsPage() {
     }
   }
 
-  async function doSwitch(org: Organization) {
+  async function doSwitch({ org, flag }: { org: Organization; flag: Flag }) {
     setBusyId(org.id)
     try {
-      await adminApi.setSparePartsEnabled(org.id, !org.sparePartsEnabled)
+      if (flag === 'spare') await adminApi.setSparePartsEnabled(org.id, !org.sparePartsEnabled)
+      else await adminApi.setReceiptAutofillEnabled(org.id, !org.receiptAutofillEnabled)
       setConfirmSwitch(null)
       await loadOrgs()
     } catch {
-      setError(`Could not change Spare Parts for "${org.name}".`)
+      setError(`Could not change ${FLAG_NAME[flag]} for "${org.name}".`)
       setConfirmSwitch(null)
     } finally {
       setBusyId(null)
@@ -177,6 +196,7 @@ export default function OrganizationsPage() {
                   <th style={th}>Created</th>
                   <th style={th}>Cashier access</th>
                   <th style={th}>Spare Parts</th>
+                  <th style={th}>Invoice auto-fill (trial)</th>
                   <th style={th}>Status</th>
                   <th style={th}></th>
                 </tr>
@@ -189,30 +209,17 @@ export default function OrganizationsPage() {
                     <td style={td}>{fmtDate(org.createdAt)}</td>
                     <td style={td}>{org.multiBranchCashierAccess ? 'All branches' : 'Home branch'}</td>
                     <td style={td}>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={org.sparePartsEnabled}
-                        aria-label={`Spare Parts for ${org.name}`}
-                        onClick={() => setConfirmSwitch(org)}
-                        disabled={busyId === org.id}
-                        style={{
-                          display: 'inline-flex', alignItems: 'center', gap: 8, border: 'none', background: 'none', cursor: 'pointer',
-                          minHeight: 36, padding: 0, fontSize: '0.8rem', fontWeight: 700,
-                          color: org.sparePartsEnabled ? 'var(--green)' : 'var(--muted)',
-                        }}
-                      >
-                        <span aria-hidden="true" style={{
-                          width: 34, height: 20, borderRadius: 999, position: 'relative', flexShrink: 0,
-                          background: org.sparePartsEnabled ? 'var(--green)' : '#C5CBD6', transition: 'background var(--dur) var(--ease)',
-                        }}>
-                          <span style={{
-                            position: 'absolute', top: 2, left: org.sparePartsEnabled ? 16 : 2, width: 16, height: 16, borderRadius: '50%',
-                            background: '#fff', boxShadow: '0 1px 2px rgba(16,24,40,.3)', transition: 'left var(--dur) var(--ease)',
-                          }} />
-                        </span>
-                        {org.sparePartsEnabled ? 'On' : 'Off'}
-                      </button>
+                      <Switch label={`Spare Parts for ${org.name}`} on={org.sparePartsEnabled} disabled={busyId === org.id}
+                        onClick={() => setConfirmSwitch({ org, flag: 'spare' })} />
+                    </td>
+                    <td style={td}>
+                      <Switch label={`Invoice auto-fill for ${org.name}`} on={org.receiptAutofillEnabled} disabled={busyId === org.id}
+                        onClick={() => setConfirmSwitch({ org, flag: 'autofill' })} />
+                      {org.receiptAutofillEnabled && stats[org.id] && (
+                        <div style={{ fontSize: '0.7rem', color: 'var(--muted)', whiteSpace: 'nowrap' }}>
+                          {stats[org.id].read} PDFs · {stats[org.id].confirmedUnchanged} right · {stats[org.id].confirmedChanged} corrected · {stats[org.id].skipped} skipped · {stats[org.id].failed} failed
+                        </div>
+                      )}
                     </td>
                     <td style={td}>
                       <Badge tone={org.active ? 'green' : 'gray'}>{org.active ? 'Active' : 'Inactive'}</Badge>
@@ -243,28 +250,28 @@ export default function OrganizationsPage() {
         )}
       </section>
 
-      {confirmSwitch && (
-        <Modal
-          title={confirmSwitch.sparePartsEnabled ? 'Turn Spare Parts off?' : 'Turn Spare Parts on?'}
-          subtitle={confirmSwitch.name}
-          onClose={() => setConfirmSwitch(null)}
-          footer={(
-            <>
-              <button type="button" style={{ ...ghostBtn, minHeight: 38 }} onClick={() => setConfirmSwitch(null)}>Cancel</button>
-              <button type="button" style={{ ...primaryBtn(busyId === confirmSwitch.id), minHeight: 38 }} disabled={busyId === confirmSwitch.id}
-                onClick={() => doSwitch(confirmSwitch)}>
-                {confirmSwitch.sparePartsEnabled ? 'Turn off' : 'Turn on'}
-              </button>
-            </>
-          )}
-        >
-          <p style={{ fontSize: '0.86rem', color: 'var(--ink)', lineHeight: 1.55, margin: 0 }}>
-            {confirmSwitch.sparePartsEnabled
-              ? 'The Spare Parts menu disappears for everyone in this organization and its screens stop working. Nothing is deleted: all stock and history are kept, and it all comes back if you turn it on again.'
-              : 'The Owner and anyone given the Inventory Manager or Store Keeper role will see a Spare Parts menu. Nobody else sees any change.'}
-          </p>
-        </Modal>
-      )}
+      {confirmSwitch && (() => {
+        const { org, flag } = confirmSwitch
+        const on = flag === 'spare' ? org.sparePartsEnabled : org.receiptAutofillEnabled
+        return (
+          <Modal
+            title={`Turn ${FLAG_NAME[flag]} ${on ? 'off' : 'on'}?`}
+            subtitle={org.name}
+            onClose={() => setConfirmSwitch(null)}
+            footer={(
+              <>
+                <button type="button" style={{ ...ghostBtn, minHeight: 38 }} onClick={() => setConfirmSwitch(null)}>Cancel</button>
+                <button type="button" style={{ ...primaryBtn(busyId === org.id), minHeight: 38 }} disabled={busyId === org.id}
+                  onClick={() => doSwitch(confirmSwitch)}>
+                  {on ? 'Turn off' : 'Turn on'}
+                </button>
+              </>
+            )}
+          >
+            <p style={{ fontSize: '0.86rem', color: 'var(--ink)', lineHeight: 1.55, margin: 0 }}>{FLAG_EXPLAINS[flag][on ? 'off' : 'on']}</p>
+          </Modal>
+        )
+      })()}
 
       {confirmDelete && (
         <DeleteOrgModal
@@ -275,6 +282,34 @@ export default function OrganizationsPage() {
         />
       )}
     </div>
+  )
+}
+
+function Switch(props: { label: string; on: boolean; disabled: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={props.on}
+      aria-label={props.label}
+      onClick={props.onClick}
+      disabled={props.disabled}
+      style={{
+        display: 'inline-flex', alignItems: 'center', gap: 8, border: 'none', background: 'none', cursor: 'pointer',
+        minHeight: 36, padding: 0, fontSize: '0.8rem', fontWeight: 700, color: props.on ? 'var(--green)' : 'var(--muted)',
+      }}
+    >
+      <span aria-hidden="true" style={{
+        width: 34, height: 20, borderRadius: 999, position: 'relative', flexShrink: 0,
+        background: props.on ? 'var(--green)' : '#C5CBD6', transition: 'background var(--dur) var(--ease)',
+      }}>
+        <span style={{
+          position: 'absolute', top: 2, left: props.on ? 16 : 2, width: 16, height: 16, borderRadius: '50%',
+          background: '#fff', boxShadow: '0 1px 2px rgba(16,24,40,.3)', transition: 'left var(--dur) var(--ease)',
+        }} />
+      </span>
+      {props.on ? 'On' : 'Off'}
+    </button>
   )
 }
 

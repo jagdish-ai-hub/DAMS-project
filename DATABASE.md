@@ -1,7 +1,7 @@
 # DAMS database schema
 
 The whole PostgreSQL schema as Mermaid diagrams (GitHub draws them). It is **generated from the real database** with every
-Flyway migration applied — 46 tables, 132 foreign keys — so it matches the code. Regenerate it after adding a
+Flyway migration applied — 47 tables, 135 foreign keys — so it matches the code. Regenerate it after adding a
 migration: `python3 scripts/generate-db-diagram.py` (see the top of that script).
 
 **How to read it:** `PK` primary key · `FK` foreign key · `UK` unique. A solid crow’s-foot line `}o--||` means *many rows point at
@@ -149,7 +149,7 @@ erDiagram
   inv_bin_change }o--|| inv_part : "part_id"
 ```
 
-Tables with no link left to draw here (they only point at `organization`, `branch` or `app_user`, or — for `audit_event` and `attachment` — at any kind of document by type and id): `ai_query_log`, `app_user`, `attachment`, `audit_event`, `branch`, `branch_cash_opening`, `cash_day_close`, `document_sequence`, `extracted_invoice`, `inv_role_permission`, `organization`, `platform_setting`, `upi_vpa`, `user_branch_access`, `user_role_grant`.
+Tables with no link left to draw here (they only point at `organization`, `branch` or `app_user`, or — for `audit_event` and `attachment` — at any kind of document by type and id): `ai_query_log`, `app_user`, `attachment`, `audit_event`, `branch`, `branch_cash_opening`, `cash_day_close`, `document_sequence`, `extracted_invoice`, `inv_role_permission`, `organization`, `platform_setting`, `receipt_autofill_read`, `upi_vpa`, `user_branch_access`, `user_role_grant`.
 
 ## 2. People, branches and the organisation
 
@@ -233,12 +233,16 @@ erDiagram
     boolean accountant_direct_approve_cash
     boolean master_template
     boolean spare_parts_enabled
+    boolean receipt_autofill_enabled
   }
   platform_setting {
     varchar key PK
     varchar value
     timestamptz updated_at
     bigint updated_by FK
+  }
+  receipt_autofill_read {
+    bigint id PK
   }
   receive_document {
     bigint id PK
@@ -273,6 +277,7 @@ erDiagram
   inv_transfer }o--|| branch : "to_branch_id"
   inv_float_issue }o--|| branch : "branch_id"
   inv_bin_change }o--|| branch : "branch_id"
+  receipt_autofill_read }o--|| branch : "branch_id"
 ```
 
 ## 3. Masters (Owner-editable lists)
@@ -796,7 +801,7 @@ erDiagram
 
 Tables not placed in a group above.
 
-Tables in this group: `extracted_invoice`, `inv_bin_change`, `inv_float_issue`, `inv_import`, `inv_movement`, `inv_part`, `inv_part_code_history`, `inv_role_permission`, `inv_stock`, `inv_transfer`, `inv_transfer_cost`, `inv_transfer_event`.
+Tables in this group: `extracted_invoice`, `inv_bin_change`, `inv_float_issue`, `inv_import`, `inv_movement`, `inv_part`, `inv_part_code_history`, `inv_role_permission`, `inv_stock`, `inv_transfer`, `inv_transfer_cost`, `inv_transfer_event`, `receipt_autofill_read`.
 
 ```mermaid
 erDiagram
@@ -967,6 +972,20 @@ erDiagram
     bigint created_by FK
     timestamptz created_at
   }
+  receipt_autofill_read {
+    bigint id PK
+    bigint org_id FK
+    bigint branch_id FK
+    bigint user_id FK
+    timestamptz created_at
+    varchar file_name
+    varchar document_type
+    varchar status
+    int checks_passed
+    int checks_total
+    varchar error_message
+    varchar changed_fields
+  }
   inv_movement }o--|| branch : "branch_id"
   inv_movement }o--|| inv_part : "part_id"
   inv_movement }o--o| inv_import : "import_id"
@@ -983,5 +1002,6 @@ erDiagram
   inv_float_issue }o--|| inv_part : "part_id"
   inv_bin_change }o--|| branch : "branch_id"
   inv_bin_change }o--|| inv_part : "part_id"
+  receipt_autofill_read }o--|| branch : "branch_id"
 ```
 

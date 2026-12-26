@@ -101,4 +101,9 @@ public interface JobCardRepository extends JpaRepository<JobCard, Long> {
 
     /** Super Admin org-purge only. */
     long deleteByOrgId(Long orgId);
+
+    /** Receipt auto-fill (rev 107): job cards already carrying this Eicher job card / invoice number. */
+    List<JobCard> findByOrgIdAndDbmId(Long orgId, String dbmId);
+
+    List<JobCard> findByOrgIdAndInvoiceNoIgnoreCase(Long orgId, String invoiceNo);
 }

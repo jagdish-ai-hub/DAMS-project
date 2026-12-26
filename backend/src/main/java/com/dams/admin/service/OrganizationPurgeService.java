@@ -17,6 +17,7 @@ import com.dams.receive.repository.ReceiveDocumentRepository;
 import com.dams.receive.repository.SettlementLineRepository;
 import com.dams.receiver.repository.ReceiverRepository;
 import com.dams.invoiceextract.repository.ExtractedInvoiceRepository;
+import com.dams.receiptautofill.repository.AutofillReadRepository;
 import com.dams.spareparts.service.SparePartsPurgeService;
 import com.dams.user.repository.AppUserRepository;
 import com.dams.vehicle.repository.VehicleRepository;
@@ -60,6 +61,7 @@ public class OrganizationPurgeService {
     private final BranchCashOpeningRepository branchCashOpeningRepo;
     private final SparePartsPurgeService sparePartsPurge;
     private final ExtractedInvoiceRepository extractedInvoiceRepo;
+    private final AutofillReadRepository autofillReadRepo;
 
     public OrganizationPurgeService(AppUserRepository userRepo,
                                     DocumentSequenceRepository documentSequenceRepo,
@@ -80,7 +82,8 @@ public class OrganizationPurgeService {
                                     CashDayCloseRepository cashDayCloseRepo,
                                     BranchCashOpeningRepository branchCashOpeningRepo,
                                     SparePartsPurgeService sparePartsPurge,
-                                    ExtractedInvoiceRepository extractedInvoiceRepo) {
+                                    ExtractedInvoiceRepository extractedInvoiceRepo,
+                                    AutofillReadRepository autofillReadRepo) {
         this.userRepo = userRepo;
         this.documentSequenceRepo = documentSequenceRepo;
         this.mastersService = mastersService;
@@ -101,6 +104,7 @@ public class OrganizationPurgeService {
         this.branchCashOpeningRepo = branchCashOpeningRepo;
         this.sparePartsPurge = sparePartsPurge;
         this.extractedInvoiceRepo = extractedInvoiceRepo;
+        this.autofillReadRepo = autofillReadRepo;
     }
 
     /**
@@ -133,6 +137,7 @@ public class OrganizationPurgeService {
         // Receive side first — attachments, then lines, then claim closes + documents,
         // all before the job cards they hang off. (Stored attachment blobs are left to
         // storage lifecycle rules; purge is a rare Super-Admin action on mis-onboarded orgs.)
+        autofillReadRepo.deleteByOrgId(orgId);           // receipt auto-fill trial log (rev 107) — points at branch and user
         extractedInvoiceRepo.deleteByOrgId(orgId);       // saved invoices from the Extract tool (rev 102) — nothing else points at them
         long attachments = attachmentRepo.deleteByOrgId(orgId);
         long settlementLines = settlementLineRepo.deleteByOrgId(orgId);

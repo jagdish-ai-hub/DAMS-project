@@ -156,6 +156,17 @@ public class AdminOrgService {
         return org;
     }
 
+    /** rev 107 — the receipt auto-fill trial's feature flag. */
+    @Transactional
+    public Organization setReceiptAutofillEnabled(Long id, boolean enabled) {
+        Organization org = orgRepo.findById(id)
+            .orElseThrow(() -> DamsException.notFound("Organization", id));
+        org.setReceiptAutofillEnabled(enabled);
+        orgRepo.save(org);
+        log.info("Org receipt auto-fill switched: orgId={} enabled={}", id, enabled);
+        return org;
+    }
+
     /**
      * Permanently delete an organization and everything under it (branches, users, masters,
      * receivers). Super Admin only — for removing a dealership onboarded by mistake.

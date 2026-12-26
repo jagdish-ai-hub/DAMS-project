@@ -8,11 +8,12 @@ import OrganizationsPage from './OrganizationsPage'
 vi.mock('../api/admin', () => ({
   adminApi: {
     listOrganizations: vi.fn(), createOrganization: vi.fn(), toggleActive: vi.fn(), deleteOrganization: vi.fn(), setSparePartsEnabled: vi.fn(),
+    setReceiptAutofillEnabled: vi.fn(), autofillStats: vi.fn(),
   },
 }))
 
 const org = (id: number, name: string, sparePartsEnabled: boolean): Organization => ({
-  id, name, multiBranchCashierAccess: false, sparePartsEnabled, active: true, createdAt: '2026-09-01T00:00:00Z',
+  id, name, multiBranchCashierAccess: false, sparePartsEnabled, receiptAutofillEnabled: false, active: true, createdAt: '2026-09-01T00:00:00Z',
 })
 
 beforeEach(() => {
@@ -66,5 +67,20 @@ describe('Super Admin: Spare Parts switch (rev 94)', () => {
     expect(within(dialog).getByText(/nothing is deleted/i)).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'Turn off' }))
     await waitFor(() => expect(adminApi.setSparePartsEnabled).toHaveBeenCalledWith(1, false))
+  })
+})
+
+describe('Super Admin: invoice auto-fill trial switch (rev 107)', () => {
+  it('turns the flag on only after a confirm', async () => {
+    vi.mocked(adminApi.setReceiptAutofillEnabled).mockResolvedValue({ data: {} } as never)
+    const user = userEvent.setup()
+    render(<MemoryRouter><OrganizationsPage /></MemoryRouter>)
+
+    await user.click(await screen.findByRole('switch', { name: 'Invoice auto-fill for OORIBA MOTORS' }))
+    expect(adminApi.setReceiptAutofillEnabled).not.toHaveBeenCalled()
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Turn on' }))
+
+    expect(adminApi.setReceiptAutofillEnabled).toHaveBeenCalledWith(2, true)
+    expect(adminApi.setSparePartsEnabled).not.toHaveBeenCalled()
   })
 })

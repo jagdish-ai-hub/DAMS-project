@@ -6,8 +6,18 @@ export interface Organization {
   multiBranchCashierAccess: boolean
   /** rev 94 — the Spare Parts module switch, off by default. */
   sparePartsEnabled: boolean
+  /** rev 107 — receipt auto-fill trial, off by default. */
+  receiptAutofillEnabled: boolean
   active: boolean
   createdAt: string
+}
+
+export interface AutofillStats {
+  read: number
+  failed: number
+  confirmedUnchanged: number
+  confirmedChanged: number
+  skipped: number
 }
 
 export interface CreateOrgRequest {
@@ -42,6 +52,14 @@ export const adminApi = {
 
   setSparePartsEnabled(id: number, sparePartsEnabled: boolean) {
     return api.patch<Organization>(`/api/v1/admin/organizations/${id}`, { sparePartsEnabled })
+  },
+
+  setReceiptAutofillEnabled(id: number, receiptAutofillEnabled: boolean) {
+    return api.patch<Organization>(`/api/v1/admin/organizations/${id}`, { receiptAutofillEnabled })
+  },
+
+  autofillStats(id: number) {
+    return api.get<AutofillStats>(`/api/v1/admin/organizations/${id}/receipt-autofill-stats`)
   },
 
   deleteOrganization(id: number) {

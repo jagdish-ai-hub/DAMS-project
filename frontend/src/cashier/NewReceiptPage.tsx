@@ -12,6 +12,8 @@ import AttachmentsPanel, { type LineTarget } from './AttachmentsPanel'
 import { Printer, QrCode } from 'lucide-react'
 import PrintReceiptModal from './PrintReceiptModal'
 import UpiQrModal from './UpiQrModal'
+import AutofillPanel from './AutofillPanel'
+import type { AutofillChoice } from './AutofillDialog'
 
 /** The most recent accountant question / rejection reason, for the fix-and-resubmit banner. */
 function queryNote(history: DocumentHistoryEntry[]): string | null {
@@ -92,6 +94,11 @@ export default function NewReceiptPage() {
 
   const [lines, setLines] = useState<LineRow[]>([freshLine('')])
   const [loadedDoc, setLoadedDoc] = useState<ReceiveDocument | null>(null)
+  // rev 107 — auto-fill from an invoice PDF: the file to attach on save, what was filled (to mark those boxes) and a
+  // name update the cashier chose in the popup, applied only when the receipt is saved.
+  const [invoicePdf, setInvoicePdf] = useState<File | null>(null)
+  const [filled, setFilled] = useState<Record<string, string>>({})
+  const pendingRename = useRef<{ id: number; name: string } | null>(null)
 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -286,7 +293,87 @@ export default function NewReceiptPage() {
     setLines([freshLine(modes.find((m) => m.active)?.id ?? '')])
     setError('')
     setNotice('')
+    setInvoicePdf(null)
+    setFilled({})
+    pendingRename.current = null
   }
+
+  /** Fill the form from what the cashier confirmed in the popup. Payment rows are never touched. */
+  async function applyAutofill(choice: AutofillChoice, file: File) {
+    const v = choice.values
+    setInvoicePdf(file)
+    setError('')
+    pendingRename.current = null
+    if (choice.jobCard) {
+      setLinkOpen(true)
+      await pickJobCard(choice.jobCard)
+      if (choice.jobCard.customerId != null) { setFilled({}); return }
+    } else if (jcPick) {
+      await pickJobCard(null)
+    }
+
+    const marks: Record<string, string> = {}
+    // A value from the popup replaces what is in the box; a blank one only clears a box filled by an earlier PDF.
+    const put = (key: string, value: string, set: (x: string) => void) => {
+      if (value) { set(value); marks[key] = value } else if (filled[key] !== undefined) set('')
+    }
+    const { id, name, rename } = choice.customer
+    setCustomerId(id)
+    setCustomerName(name)
+    if (name) marks.customerName = name
+    if (id != null && rename) pendingRename.current = { id, name }
+    if (choice.jobCard?.vehicleId == null) {   // a linked job's own vehicle stays
+      setVehicleId(choice.vehicleId)
+      setVehicleNo(v.vehicleNo)
+      setVehicleTouched(true)
+      if (v.vehicleNo) marks.vehicleNo = v.vehicleNo
+    }
+
+    // The customer on record supplies the contact and GST number the invoice does not print.
+    let record: { phone: string | null; lastContactPhone?: string | null; gstNo?: string | null } | null = null
+    if (id != null && (!v.phone || !v.gstNo)) record = await customersApi.get(id).then((r) => r.data).catch(() => null)
+    const phone = v.phone || record?.lastContactPhone || record?.phone || ''
+    setContactPhone(phone)
+    setContactTouched(phone !== '')
+    if (phone) marks.phone = phone
+    if (!choice.jobCard) {
+      put('chassisNo', v.chassisNo, setChassisNo)
+      put('dbmId', v.jobCardNo, setDbmId)
+      put('invoiceNo', v.invoiceNo, setInvoiceNo)
+      put('invoiceAmount', v.invoiceAmount, setInvoiceAmount)
+      const gst = v.gstNo || record?.gstNo || ''
+      if (gst) { setB2b(true); setGstNo(gst); marks.gstNo = gst } else if (filled.gstNo !== undefined) { setB2b(false); setGstNo('') }
+      if (v.claimTypeId !== '') { changeClaimType(v.claimTypeId); marks.claimTypeId = String(v.claimTypeId) }
+      else if (filled.claimTypeId !== undefined) changeClaimType('')
+    }
+    setFilled(marks)
+    setNotice('Filled from the invoice. Check the marked boxes, then enter the payment.')
+  }
+
+  const fromPdf = (key: string, current: string | number) => filled[key] !== undefined && filled[key] === String(current)
+
+  /** The name update chosen in the popup — only if that customer and name are still on the form. */
+  async function applyRename() {
+    const r = pendingRename.current
+    if (!r || customerId !== r.id || customerName !== r.name) return
+    const { data: current } = await customersApi.get(r.id)
+    await customersApi.update(r.id, { name: r.name, phone: current.phone ?? undefined })
+    pendingRename.current = null
+  }
+
+  /** Attach the invoice PDF to the saved receipt. False when the upload failed (the receipt is saved either way). */
+  async function attachInvoice(docId: number): Promise<boolean> {
+    if (!invoicePdf) return true
+    try {
+      await receiptsApi.attachToDocument(docId, invoicePdf, 'Invoice')
+      setInvoicePdf(null)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  const NOT_ATTACHED = 'The receipt is saved, but the invoice PDF could not be attached. Add it under Documents.'
 
   // A Warranty/AMC/CGW claim may have nothing collected from the customer at all — the
   // OEM covers it, and the real figure is only known at Close Claim time — so a claim
@@ -410,9 +497,11 @@ export default function NewReceiptPage() {
     try {
       const owner = await resolveOwner()
       if (!owner) return
+      await applyRename()
       const { data } = await receiptsApi.create({ ...buildBody(submit), ...owner })
+      const attached = await attachInvoice(data.id)
       if (submit) {
-        finish(true, data)
+        finish(true, data, attached ? '' : ' — the invoice PDF was not attached, add it from My Entries')
       } else {
         setLoadedDoc(data)
         if (data.lines.length) {
@@ -429,6 +518,7 @@ export default function NewReceiptPage() {
           )
         }
         setNotice(`Saved as draft ${data.documentNo ?? `#${data.id}`}. Add documents below, then Submit when ready.`)
+        if (!attached) setError(NOT_ATTACHED)
         navigate(`/app/new-receipt?editDoc=${data.id}`, { replace: true })
       }
     } catch (e) {
@@ -455,7 +545,9 @@ export default function NewReceiptPage() {
     try {
       const owner = await resolveOwner()
       if (!owner) return null
+      await applyRename()
       const { data } = await receiptsApi.create({ ...buildBody(false), ...owner })
+      if (!(await attachInvoice(data.id))) setError(NOT_ATTACHED)
       setLoadedDoc(data)
       if (data.lines.length) {
         setLines(
@@ -640,9 +732,9 @@ export default function NewReceiptPage() {
     }
   }
 
-  function finish(submitted: boolean, doc: ReceiveDocument) {
+  function finish(submitted: boolean, doc: ReceiveDocument, warning = '') {
     const ref = doc.documentNo ?? `draft #${doc.id}`
-    navigate(`/app?flash=${encodeURIComponent(submitted ? `${ref} submitted for checking` : `${ref} saved as draft`)}`)
+    navigate(`/app?flash=${encodeURIComponent((submitted ? `${ref} submitted for checking` : `${ref} saved as draft`) + warning)}`)
   }
 
   const isQueried = loadedDoc?.workflowStatus === 'QUERIED'
@@ -677,6 +769,10 @@ export default function NewReceiptPage() {
         <div style={{ background: 'var(--amber-bg)', border: '1px solid #EAD3AE', color: 'var(--amber)', borderRadius: 8, padding: '10px 13px', fontSize: '0.82rem', marginBottom: 12 }}>
           <strong>Query from the accountant:</strong> {queryNote(loadedDoc.history)}
         </div>
+      )}
+
+      {!inEditMode && !loadedDoc && (
+        <AutofillPanel claimTypes={claimTypes} attached={invoicePdf} onFill={applyAutofill} onKeep={setInvoicePdf} />
       )}
 
       <section style={{ ...card, padding: 0, marginTop: 12 }}>
@@ -755,7 +851,7 @@ export default function NewReceiptPage() {
                   </div>
                 </Row>
               )}
-              <Row label="Customer Name" req>
+              <Row label="Customer Name" req filled={fromPdf('customerName', customerName)}>
                 <CustomerCombobox
                   name={customerName}
                   customerId={customerId}
@@ -772,7 +868,7 @@ export default function NewReceiptPage() {
                   }}
                 />
               </Row>
-              <Row label="Contact">
+              <Row label="Contact" filled={fromPdf('phone', contactPhone)}>
                 <input
                   aria-label="Contact number"
                   type="tel"
@@ -787,7 +883,7 @@ export default function NewReceiptPage() {
                   style={inputStyle}
                 />
               </Row>
-              <Row label="Vehicle #">
+              <Row label="Vehicle #" filled={fromPdf('vehicleNo', vehicleNo)}>
                 <VehicleCombobox
                   vehicleNo={vehicleNo}
                   vehicleId={vehicleId}
@@ -807,7 +903,7 @@ export default function NewReceiptPage() {
                   }}
                 />
               </Row>
-              <Row label="Chassis #">
+              <Row label="Chassis #" filled={fromPdf('chassisNo', chassisNo)}>
                 <input
                   aria-label="Chassis number"
                   maxLength={40}
@@ -820,7 +916,7 @@ export default function NewReceiptPage() {
                   style={inputStyle}
                 />
               </Row>
-              <Row label="Job ID / PO / SO">
+              <Row label="Job ID / PO / SO" filled={fromPdf('dbmId', dbmId)}>
                 <input value={dbmId} disabled={jcLinked} onChange={(e) => setDbmId(e.target.value)} placeholder="4009941587" style={inputStyle} />
               </Row>
               <Row label="Customer Type">
@@ -845,7 +941,7 @@ export default function NewReceiptPage() {
                 </div>
               </Row>
               {b2b && (
-                <Row label="GST#" req>
+                <Row label="GST#" req filled={fromPdf('gstNo', gstNo)}>
                   <input value={gstNo} disabled={jcLinked} onChange={(e) => setGstNo(e.target.value)} placeholder="21ABCDE1234F1Z5" style={inputStyle} />
                 </Row>
               )}
@@ -858,7 +954,7 @@ export default function NewReceiptPage() {
                   {invoiceAmount ? inr(pending) : 'Zero (no invoice yet)'}
                 </span>
               </Row>
-              <Row label="Claim Type">
+              <Row label="Claim Type" filled={fromPdf('claimTypeId', claimTypeId)}>
                 <select value={claimTypeId} disabled={jcLinked} onChange={(e) => changeClaimType(e.target.value === '' ? '' : Number(e.target.value))} style={inputStyle}>
                   <option value="">— Not a claim —</option>
                   {claimTypes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -878,10 +974,10 @@ export default function NewReceiptPage() {
                   currentName={loadedDoc?.businessStatusName ?? linkedStatusName}
                 />
               </Row>
-              <Row label="Invoice #">
+              <Row label="Invoice #" filled={fromPdf('invoiceNo', invoiceNo)}>
                 <input value={invoiceNo} disabled={jcLinked} onChange={(e) => setInvoiceNo(e.target.value)} placeholder="7731122600388" style={inputStyle} />
               </Row>
-              <Row label="Invoice Amount">
+              <Row label="Invoice Amount" filled={fromPdf('invoiceAmount', invoiceAmount)}>
                 <input type="number" value={invoiceAmount} disabled={jcLinked} onChange={(e) => setInvoiceAmount(e.target.value)} placeholder="Total amount" style={inputStyle} />
               </Row>
 
@@ -1071,11 +1167,15 @@ export default function NewReceiptPage() {
 const cellStyle = { padding: 6, borderBottom: '1px solid var(--line)', verticalAlign: 'middle' as const, minWidth: 110 }
 const cellInput = { border: '1.5px solid var(--line)', borderRadius: 6, padding: '6px 7px', width: '100%', fontSize: '0.82rem', minWidth: 0 }
 
-function Row({ label, req, children }: { label: string; req?: boolean; children: React.ReactNode }) {
+function Row({ label, req, filled, children }: { label: string; req?: boolean; filled?: boolean; children: React.ReactNode }) {
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-[140px_1fr] items-center py-2 border-b border-[var(--line)] gap-2 sm:gap-2.5">
+    <div
+      className="grid grid-cols-1 sm:grid-cols-[140px_1fr] items-center py-2 border-b border-[var(--line)] gap-2 sm:gap-2.5"
+      style={filled ? { background: 'var(--navy3)', boxShadow: '-8px 0 0 var(--navy3), 8px 0 0 var(--navy3)' } : undefined}
+    >
       <label style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--muted)' }}>
         {label} {req && <span style={{ color: 'var(--red)' }}>*</span>}
+        {filled && <span style={{ display: 'block', fontSize: '0.66rem', color: 'var(--navy2)' }}>from invoice</span>}
       </label>
       {children}
     </div>

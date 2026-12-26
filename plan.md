@@ -7,6 +7,16 @@
 
 ## Revision log
 
+- **rev 107 (2026-12-26)** — **Receipt auto-fill from an invoice PDF (trial, behind a feature flag).** Owner request: upload
+  and auto-fill the receipt, with a popup to confirm and edit first, the existing customer fetched or a new one offered.
+  *Flag:* `organization.receipt_autofill_enabled`, off by default, Super Admin switch; `V56` turns it on for the demo
+  organization (the oldest) only. *Server:* `com.dams.receiptautofill` — `GET /receipt-autofill/status`, `POST /read`
+  (reuses the Extract-invoice reader; nothing leaves the server), `POST /match` (vehicle, else mobile / name; job card by
+  number; invoice already on a receipt), `POST /read/{id}/outcome`; trial log `receipt_autofill_read` (no customer details).
+  *Screens:* "Fill from invoice PDF" + "Check what was read" popup on New Receipt, filled boxes marked, PDF attached on
+  save; Super Admin switch with read / right / corrected / skipped / failed counts. Also fixed: the reader missed a total
+  the PDF prints with one decimal (`1,944,895.3`). Expense auto-fill left out: those attachments are mostly photos.
+
 - **rev 106 (2026-12-26)** — **Spare Parts: stock type, quality, float issue/return, change bin.** Owner request: "add a
   field to store type as New, Used, Float, Other … float can be issued but can't be sold … used by the show room, returned
   after usage … also update bin number option … quality needs to be stored". A stock line is now branch + part + type +

@@ -36,6 +36,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AdminOrgControllerSecurityTest {
 
     // ActingRoleFilter (rev 55) is part of the security chain; its collaborators are mocked here.
+    @MockBean private com.dams.receiptautofill.service.ReceiptAutofillService autofillService;
     @MockBean private AppUserRepository actingUserRepo;
     @MockBean private UserRoleGrantRepository actingGrantRepo;
     @MockBean private BranchRepository actingBranchRepo;

@@ -63,6 +63,18 @@ accountants, plus the owner's live window into branch operations.
   card, receipt, expense or claim is created or changed. Where a saved
   record feeds into DAMS is decided later. Needs `poppler-utils` on the
   server.
+  **Receipt auto-fill from an invoice PDF — trial (rev 107).** A feature flag per
+  organization, switched by the Super Admin, **off by default**; it starts on for
+  the demo organization only. Where it is on, the Cashier's **New Receipt** offers
+  **Fill from invoice PDF**. The same server-side reader as Extract invoice reads
+  the PDF and a **Check what was read** popup shows the values for the cashier to
+  correct, with the customer matched against records (vehicle number first, then
+  mobile or name) or marked as a new customer. Nothing is filled until the cashier
+  confirms, nothing is saved until they press Save or Submit, a customer is never
+  picked on name alone, and the payment rows are always typed by the cashier. The
+  PDF is attached to the receipt when it is saved. A warranty / AMC claim's customer
+  is the vehicle owner, never Eicher. Each read is logged (did it read, what did the
+  cashier change) so the trial can be judged. Expense auto-fill is not part of it.
 - **ACCOUNTANT** — one or more assigned branches within their org. Verifies
   submitted entries, can override amounts (provisional — still needs FM
   approval downstream) or the job card's invoice amount, queries or rejects
