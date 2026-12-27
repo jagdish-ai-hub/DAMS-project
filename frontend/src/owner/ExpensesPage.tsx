@@ -4,7 +4,7 @@ import { expensesApi, type ExpenseDocument } from '../api/expenses'
 import { branchesApi, type Branch } from '../api/branches'
 import { mastersApi, type MasterRow } from '../api/masters'
 import { RecordCard, EXPENSE_STATUS_EDITABLE, apiError, wfTone } from '../review/reviewShared'
-import { card, Badge, ErrorBanner, ghostBtn, inputStyle, Skeleton, inr, fmtDate } from '../shell/ui'
+import { card, Badge, ErrorBanner, ghostBtn, inputStyle, Skeleton, inr, fmtDate, statusText } from '../shell/ui'
 
 /**
  * The Owner's Expenses page (AGENT.md, rev 60) — every non-draft expense in every branch, all
@@ -152,7 +152,7 @@ export default function OwnerExpensesPage() {
           <Field label="State">
             <select value={workflow} onChange={(e) => setWorkflow(e.target.value)} style={{ ...inputStyle, width: '100%', minHeight: 38 }}>
               <option value="">All states</option>
-              {WORKFLOW_STATES.map((s) => <option key={s} value={s}>{s}</option>)}
+              {WORKFLOW_STATES.map((s) => <option key={s} value={s}>{statusText(s)}</option>)}
             </select>
           </Field>
         </div>
@@ -205,7 +205,7 @@ export default function OwnerExpensesPage() {
                   {inr(it.amount)}{it.overLimit && <span style={{ color: 'var(--amber)', marginLeft: 6, fontSize: '0.7rem' }}>over limit</span>}
                 </td>
                 <td style={cell}>{it.submittedAt ? fmtDate(it.submittedAt) : '—'}</td>
-                <td style={cell}><Badge tone={wfTone(it.workflowStatus)}>{it.workflowStatus}</Badge></td>
+                <td style={cell}><Badge tone={wfTone(it.workflowStatus)}>{statusText(it.workflowStatus)}</Badge></td>
               </tr>
             ))}
           </tbody>

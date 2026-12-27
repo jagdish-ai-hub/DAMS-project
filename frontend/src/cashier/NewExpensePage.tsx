@@ -12,7 +12,7 @@ import {
   type DocumentHistoryEntry,
   type ExpenseDocument,
 } from '../api/expenses'
-import { card, ErrorBanner, inr, primaryBtn, ghostBtn, inputStyle, Spinner, istToday } from '../shell/ui'
+import { card, ErrorBanner, inr, primaryBtn, ghostBtn, inputStyle, Spinner, istToday, statusText } from '../shell/ui'
 import AttachmentsPanel, { type LineTarget } from './AttachmentsPanel'
 
 /** The most recent accountant question / rejection reason, for the fix-and-resubmit banner. */
@@ -877,7 +877,7 @@ export default function NewExpensePage() {
             {preApproval === 'PENDING' ? 'Awaiting FM approval'
               : preApproval === 'APPROVED' ? 'Approved by FM'
               : preApproval === 'QUERIED' ? 'Queried by FM'
-              : loadedDoc?.workflowStatus ?? 'DRAFT'}
+              : statusText(loadedDoc?.workflowStatus ?? 'DRAFT')}
           </span>
         </div>
 

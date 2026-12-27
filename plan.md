@@ -7,6 +7,11 @@
 
 ## Revision log
 
+- **rev 109 (2026-12-27)** — **"Waiting for accountant" and "Fully paid" are two labels.** My Entries showed a green
+  `SETTLED` in place of the review status, so a receipt still waiting for the accountant looked approved (owner report).
+  Submitted entries now read *Waiting for accountant* on every screen that shows a status, and a fully paid receipt gets
+  a second *Fully paid* label. Display only: stored statuses, API values and Excel downloads are unchanged.
+
 - **rev 108 (2026-12-26)** — **Spare Parts Excel upload never reached the server.** `previewImport` posted `FormData` without
   overriding the axios client's default `Content-Type: application/json`, so axios serialised the form to JSON
   (`{"file":{},...}`) and dropped the file. Fixed with the same `multipart/form-data` header every other upload sends;

@@ -354,6 +354,14 @@ Customer — a name alone isn't a safe key).
 Every entity from Branch down carries `org_id`. Super Admin's own User row
 has `org_id = null`.
 
+### Status words on screen (rev 109)
+Two different facts are shown as two labels, never one. **Where the entry is:**
+a submitted entry reads **Waiting for accountant** (the stored status stays
+`SUBMITTED`); the other statuses keep their names. **Whether the money is all
+in:** a receipt with nothing pending also shows **Fully paid**. "Fully paid"
+never replaces the review status, and is never coloured as if the entry had
+been checked. The word "Settled" is not shown as a status.
+
 ### Closing rules — three distinct behaviors, do not conflate them
 1. **Regular receipts close themselves.** No explicit close action exists.
    A receipt stays open, accepting new settlement lines, until Pending

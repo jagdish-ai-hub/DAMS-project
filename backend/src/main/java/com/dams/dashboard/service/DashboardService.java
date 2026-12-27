@@ -663,7 +663,7 @@ public class DashboardService {
             case QUERIED -> "Queried";
             case REJECTED -> "Rejected";
             case CLOSED -> "Closed";
-            case SETTLED -> "Settled";
+            case SETTLED -> "Fully paid";
             case LINE_ADDED -> "Added a payment to";
             case OVERRIDE -> "Overrode an amount on";
             case STATUS_CHANGED -> "Changed the status of";

@@ -91,7 +91,7 @@ flowchart TD
 
 ## Your steps
 
-- **Submitted** — open it and **Verify**, **Query** (back to the cashier) or **Reject**.
+- **Waiting for accountant** — open it and **Verify**, **Query** (back to the cashier) or **Reject**.
 - **Queried by Finance Manager** — fix it (override an amount if needed) and **resend it to Finance**. It does not go back to the cashier.
 - **Expenses:** when you verify an ordinary in-limit expense, it **closes by itself**. One that needs Finance waits for the finance manager. A **Transfer to Claim** expense waits for the finance manager’s **Close Claim** — you don’t close it.
 - An expense verified before auto-close existed may still show **Verified** — press **Close expense** on it.
@@ -107,12 +107,13 @@ flowchart TD
 |---|---|---|
 | **Draft** | Cashier | The cashier finishes it and presses **Submit** (or **Send for Review** if an expense needs approval first). |
 | **Waiting for FM approval** *(expense)* | Finance Manager | They **Approve** (with an optional comment) or **Query** it back. Then the cashier submits. |
-| **Submitted** | Accountant | They **Verify**, **Query** or **Reject**. |
+| **Waiting for accountant** | Accountant | They **Verify**, **Query** or **Reject**. |
 | **Queried** | Cashier | The cashier reads the note, fixes it and resubmits. |
 | **Verified** | Finance Manager | They **Approve**, **Query** or **Reject**. A cash or bank receipt (not a claim, not Credit) never waits here — it is approved when the accountant verifies. An in-limit expense never waits here — it closes when verified. A claim waits here for **Close Claim**. |
 | **Queried by Finance Manager** | Accountant | The accountant fixes it and resends it straight to the Finance Manager. |
 | **Approved** | Nobody — it's done | Locked. A new payment added later reopens a receipt for review. |
 | **Closed** *(expense)* | Nobody — it's done | Locked for good. |
 | **Rejected** | Nobody — it's finished | The entry doesn't stand. |
+| **Fully paid** *(receipt)* | Shown beside the status | All the money is in. It does **not** mean the entry has been checked. |
 
 **Tip:** a cash or bank receipt (not a claim, not Credit, every payment in a mode the owner ticked *No Finance step needed*) is finished the moment the accountant verifies it — it never goes to the finance manager.

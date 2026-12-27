@@ -4,7 +4,7 @@ import { mastersApi, type MasterRow } from '../api/masters'
 import { customersApi } from '../api/customers'
 import { jobCardsApi, type JobCardSearchHit } from '../api/jobCards'
 import { receiptsApi, type CreateReceiptRequest, type DocumentHistoryEntry, type ReceiveDocument } from '../api/receipts'
-import { card, ErrorBanner, inr, primaryBtn, ghostBtn, inputStyle, Spinner, istToday } from '../shell/ui'
+import { card, ErrorBanner, inr, primaryBtn, ghostBtn, inputStyle, Spinner, istToday, statusText, Badge } from '../shell/ui'
 import { BusinessStatusSelect } from '../shared/BusinessStatusSelect'
 import { CustomerCombobox, JobCardSearch, VehicleCombobox } from '../shared/PartyPickers'
 import { useVehicleOwnerCheck } from '../shared/VehicleOwnerCheck'
@@ -813,8 +813,9 @@ export default function NewReceiptPage() {
             background: loadedDoc?.workflowStatus === 'QUERIED' ? 'var(--amber-bg)' : 'var(--gray-bg)',
             color: loadedDoc?.workflowStatus === 'QUERIED' ? 'var(--amber)' : 'var(--gray)',
           }}>
-            {loadedDoc?.workflowStatus ?? 'DRAFT'}
+            {statusText(loadedDoc?.workflowStatus ?? 'DRAFT')}
           </span>
+          {loadedDoc?.settled && loadedDoc.workflowStatus !== 'REJECTED' && <Badge tone="blue">Fully paid</Badge>}
         </div>
 
         <div style={{ padding: '16px 18px' }}>

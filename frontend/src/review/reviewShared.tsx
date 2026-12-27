@@ -8,7 +8,7 @@ import { BusinessStatusSelect } from '../shared/BusinessStatusSelect'
 import AttachmentsPanel, { type LineTarget } from '../cashier/AttachmentsPanel'
 import { receiptsApi } from '../api/receipts'
 import { expensesApi } from '../api/expenses'
-import { card, Badge, ghostBtn, primaryBtn, inputStyle, inr, fmtDate, fmtDateTime, istToday } from '../shell/ui'
+import { card, Badge, ghostBtn, primaryBtn, inputStyle, inr, fmtDate, fmtDateTime, istToday, statusText } from '../shell/ui'
 import { actorLabel, ROLE_LABEL } from '../auth/roleLabels'
 import type { AuthUser, Role } from '../auth/AuthContext'
 
@@ -261,7 +261,7 @@ export function RecordCard(props: {
           <h2 style={{ fontSize: '1.05rem', color: 'var(--navy)' }}>{party ?? '—'}</h2>
           <span style={{ fontFamily: 'Consolas, monospace', fontSize: '0.78rem', color: 'var(--navy2)' }}>{docNo}</span>
           <span style={{ flex: 1 }} />
-          <Badge tone={wfTone(doc.workflowStatus)}>{doc.workflowStatus}</Badge>
+          <Badge tone={wfTone(doc.workflowStatus)}>{statusText(doc.workflowStatus)}</Badge>
           {canEditStatus
             ? (
               <BusinessStatusSelect
@@ -495,7 +495,7 @@ export function CashRecordCard({ doc, canCorrectDate, busy, onError, onCorrectDa
             {doc.documentNo ?? 'draft'}
           </span>
           <span style={{ flex: 1 }} />
-          <Badge tone={wfTone(doc.workflowStatus)}>{doc.workflowStatus}</Badge>
+          <Badge tone={wfTone(doc.workflowStatus)}>{statusText(doc.workflowStatus)}</Badge>
           <span style={{
             fontSize: '0.7rem', fontWeight: 800, padding: '2px 8px', borderRadius: 5,
             background: inbound ? 'var(--green-bg)' : 'var(--red-bg)',

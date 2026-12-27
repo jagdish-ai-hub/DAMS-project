@@ -1,4 +1,4 @@
-import { Modal, Badge, SkeletonRows, ErrorBanner, inr, td, th } from './ui'
+import { Modal, Badge, SkeletonRows, ErrorBanner, inr, td, th, statusText } from './ui'
 import type { MoneyMovementItem } from '../api/dashboard'
 import type { CashDocument } from '../api/cash'
 
@@ -129,7 +129,7 @@ export default function MoneyBreakdownModal(props: {
                       {r.description}
                       {r.branchCode && <span style={{ color: 'var(--faint)' }}> · {r.branchCode}</span>}
                     </td>
-                    <td style={td}>{r.kind === 'opening' ? '' : <Badge tone={statusTone(r.status)}>{r.status}</Badge>}</td>
+                    <td style={td}>{r.kind === 'opening' ? '' : <Badge tone={statusTone(r.status)}>{statusText(r.status)}</Badge>}</td>
                     <td style={{ ...td, textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: r.amount < 0 ? 'var(--red)' : undefined }}>
                       {signedInr(r.amount)}
                     </td>

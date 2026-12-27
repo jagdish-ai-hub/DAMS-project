@@ -350,6 +350,11 @@ export function Spinner({ style }: { style?: CSSProperties }) {
   return <span className="dams-spinner" style={style} aria-hidden="true" />
 }
 
+/** What a workflow status is called on screen (rev 109): a submitted entry says who it is waiting for. */
+export function statusText(status: string): string {
+  return status === 'SUBMITTED' ? 'Waiting for accountant' : status
+}
+
 export function Badge({ children, tone = 'gray' }: { children: ReactNode; tone?: 'green' | 'amber' | 'gray' | 'red' | 'blue' | 'purple' }) {
   const map = {
     green: { c: 'var(--green)', b: 'var(--green-bg)' },

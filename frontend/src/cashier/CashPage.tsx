@@ -10,7 +10,7 @@ import {
   type CashDrawer,
   type DocumentHistoryEntry,
 } from '../api/cash'
-import { card, ErrorBanner, inr, primaryBtn, ghostBtn, inputStyle, Modal, Badge, Skeleton, SkeletonRows, fmtDate, istToday } from '../shell/ui'
+import { card, ErrorBanner, inr, primaryBtn, ghostBtn, inputStyle, Modal, Badge, Skeleton, SkeletonRows, fmtDate, istToday, statusText } from '../shell/ui'
 import HelpButton from '../help/HelpButton'
 import MoneyBreakdownModal, { type BreakdownRow, moneyMovementsToRows, cashMovementsToRows } from '../shell/MoneyBreakdownModal'
 
@@ -363,8 +363,8 @@ function MovementsTable(props: {
                   <td style={cell}>{m.bankName ?? '—'}</td>
                   <td style={cell}>{m.transactionRef ?? '—'}</td>
                   <td style={cell}>
-                    <Badge tone={m.workflowStatus === 'QUERIED' ? 'amber' : m.workflowStatus === 'REJECTED' ? 'red' : m.workflowStatus === 'APPROVED' ? 'green' : 'gray'}>
-                      {m.workflowStatus}
+                    <Badge tone={m.workflowStatus === 'QUERIED' || m.workflowStatus === 'SUBMITTED' ? 'amber' : m.workflowStatus === 'REJECTED' ? 'red' : m.workflowStatus === 'APPROVED' ? 'green' : 'gray'}>
+                      {statusText(m.workflowStatus)}
                     </Badge>
                   </td>
                   <td style={cell}>

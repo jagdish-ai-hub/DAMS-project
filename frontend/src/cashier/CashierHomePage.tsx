@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { searchApi, type SearchHit } from '../api/search'
 import { customersApi, type CustomerHistory, type CustomerExpenseEntry } from '../api/customers'
-import { card, ErrorBanner, Skeleton, SkeletonRows, inr, initials, fmtDateShort, enteredNote } from '../shell/ui'
+import { card, ErrorBanner, Skeleton, SkeletonRows, inr, initials, fmtDateShort, enteredNote, statusText, Badge } from '../shell/ui'
 import AddPaymentModal from './AddPaymentModal'
 import { useExitGhost } from '../shell/motion'
 import { ApprovalsBox, QueriesBox, useInbox } from './InboxBoxes'
@@ -522,11 +522,13 @@ function CustomerHistoryView(props: {
                   {j.workflowStatus && (
                     <span style={{
                       fontSize: '0.68rem', fontWeight: 700, padding: '2px 9px', borderRadius: 999,
-                      background: 'var(--blue-bg)', color: 'var(--blue)',
+                      background: j.workflowStatus === 'SUBMITTED' ? 'var(--amber-bg)' : 'var(--blue-bg)',
+                        color: j.workflowStatus === 'SUBMITTED' ? 'var(--amber)' : 'var(--blue)',
                     }}>
-                      {j.workflowStatus}
+                      {statusText(j.workflowStatus)}
                     </span>
                   )}
+                  {j.receiveDocumentSettled && j.workflowStatus !== 'REJECTED' && <Badge tone="blue">Fully paid</Badge>}
                   {j.receiveDocumentId != null && (
                     <button
                       type="button"

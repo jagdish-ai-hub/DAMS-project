@@ -107,12 +107,13 @@ flowchart TD
 |---|---|---|
 | **Draft** | Cashier | The cashier finishes it and presses **Submit** (or **Send for Review** if an expense needs approval first). |
 | **Waiting for FM approval** *(expense)* | Finance Manager | They **Approve** (with an optional comment) or **Query** it back. Then the cashier submits. |
-| **Submitted** | Accountant | They **Verify**, **Query** or **Reject**. |
+| **Waiting for accountant** | Accountant | They **Verify**, **Query** or **Reject**. |
 | **Queried** | Cashier | The cashier reads the note, fixes it and resubmits. |
 | **Verified** | Finance Manager | They **Approve**, **Query** or **Reject**. A cash or bank receipt (not a claim, not Credit) never waits here — it is approved when the accountant verifies. An in-limit expense never waits here — it closes when verified. A claim waits here for **Close Claim**. |
 | **Queried by Finance Manager** | Accountant | The accountant fixes it and resends it straight to the Finance Manager. |
 | **Approved** | Nobody — it's done | Locked. A new payment added later reopens a receipt for review. |
 | **Closed** *(expense)* | Nobody — it's done | Locked for good. |
 | **Rejected** | Nobody — it's finished | The entry doesn't stand. |
+| **Fully paid** *(receipt)* | Shown beside the status | All the money is in. It does **not** mean the entry has been checked. |
 
 **Not for you:** an ordinary in-limit expense never reaches you — the accountant’s verify closes it.

@@ -3,7 +3,7 @@ import { searchApi, type SearchHit } from '../api/search'
 import { aiApi, type SmartHit } from '../api/ai'
 import { customersApi, type CustomerHistory } from '../api/customers'
 import ViewReceiptsModal from '../cashier/ViewReceiptsModal'
-import { Modal, ErrorBanner, SkeletonRows, ghostBtn, inr, initials, fmtDateShort, enteredNote } from '../shell/ui'
+import { Modal, ErrorBanner, SkeletonRows, ghostBtn, inr, initials, fmtDateShort, enteredNote, statusText, Badge } from '../shell/ui'
 
 function apiError(err: unknown, fallback: string) {
   return (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? fallback
@@ -317,11 +317,13 @@ function CustomerDrawer({ customerId, onClose }: { customerId: number; onClose: 
                     {j.workflowStatus && (
                       <span style={{
                         fontSize: '0.66rem', fontWeight: 700, padding: '2px 8px', borderRadius: 999,
-                        background: 'var(--blue-bg)', color: 'var(--blue)',
+                        background: j.workflowStatus === 'SUBMITTED' ? 'var(--amber-bg)' : 'var(--blue-bg)',
+                          color: j.workflowStatus === 'SUBMITTED' ? 'var(--amber)' : 'var(--blue)',
                       }}>
-                        {j.workflowStatus}
+                        {statusText(j.workflowStatus)}
                       </span>
                     )}
+                    {j.receiveDocumentSettled && j.workflowStatus !== 'REJECTED' && <Badge tone="blue">Fully paid</Badge>}
                     {j.receiveDocumentId != null && (
                       <button
                         type="button"

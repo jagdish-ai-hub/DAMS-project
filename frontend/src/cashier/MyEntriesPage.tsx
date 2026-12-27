@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { myEntriesApi, type MyEntry } from '../api/myEntries'
-import { card, ErrorBanner, inr, Badge, ghostBtn, SkeletonRows } from '../shell/ui'
+import { card, ErrorBanner, inr, Badge, ghostBtn, SkeletonRows, statusText } from '../shell/ui'
 
 /**
  * My Entries (AGENT.md decision #8): today + recent, receipts and expenses together,
@@ -161,6 +161,7 @@ function Group({ title, rows, onOpen }: { title: string; rows: MyEntry[]; onOpen
                   </span>
                 )}
                 <Badge tone={badgeTone(e)}>{statusLabel(e)}</Badge>
+                {e.settled && e.workflowStatus !== 'REJECTED' && <Badge tone="blue">Fully paid</Badge>}
                 <button type="button" onClick={() => onOpen(e)} style={{ ...ghostBtn, minHeight: 34, display: 'inline-flex', alignItems: 'center' }}>
                   {actionLabel(e)}
                 </button>
@@ -183,7 +184,7 @@ function statusLabel(e: MyEntry): string {
   if (pre === 'PENDING') return 'Waiting for FM approval'
   if (pre === 'QUERIED') return 'Queried by FM'
   if (pre === 'APPROVED') return e.preApprovalCovers ? 'Approved — ready to submit' : 'Approved — total changed'
-  return e.settled ? 'SETTLED' : e.workflowStatus
+  return statusText(e.workflowStatus)
 }
 
 function actionLabel(e: MyEntry): string {
@@ -199,6 +200,7 @@ function badgeTone(e: MyEntry): 'green' | 'amber' | 'gray' | 'red' {
   if (pre === 'PENDING') return 'gray'
   if (e.queried) return 'amber'
   if (e.workflowStatus === 'REJECTED') return 'red'
-  if (e.settled || e.workflowStatus === 'APPROVED' || e.workflowStatus === 'CLOSED') return 'green'
+  if (e.workflowStatus === 'SUBMITTED') return 'amber'
+  if (e.workflowStatus === 'APPROVED' || e.workflowStatus === 'CLOSED') return 'green'
   return 'gray'
 }
