@@ -1,5 +1,8 @@
 package com.dams.review.service;
 
+import java.time.Duration;
+import com.dams.audit.service.CashierEditLock;
+import com.dams.review.dto.Seen;
 import com.dams.attachment.service.AttachmentService;
 import com.dams.audit.entity.EventType;
 import com.dams.audit.service.AuditService;
@@ -106,6 +109,7 @@ public class ReviewService {
     private final ClaimCloseRepository claimCloseRepo;
     private final BranchRepository branchRepo;
     private final BranchScope branchScope;
+    private final CashierEditLock editLock;
     private final ReviewGuard guard;
     private final AuditService auditService;
     private final AttachmentService attachmentService;
@@ -129,6 +133,7 @@ public class ReviewService {
                          ClaimCloseRepository claimCloseRepo,
                          BranchRepository branchRepo,
                          BranchScope branchScope,
+                         CashierEditLock editLock,
                          ReviewGuard guard,
                          AuditService auditService,
                          AttachmentService attachmentService,
@@ -151,6 +156,7 @@ public class ReviewService {
         this.claimCloseRepo = claimCloseRepo;
         this.branchRepo = branchRepo;
         this.branchScope = branchScope;
+        this.editLock = editLock;
         this.guard = guard;
         this.auditService = auditService;
         this.attachmentService = attachmentService;
@@ -380,6 +386,72 @@ public class ReviewService {
         return new FmQueue(awaiting, List.of(), List.of());
     }
 
+    // ============================================================ rev 110 — approve only what was seen
+
+    /** Refuse to approve an entry the cashier changed after the reviewer opened it. */
+    private static void requireAsSeen(String label, Instant submittedAt, BigDecimal amount, Seen seen) {
+        if (seen == null) {
+            return;
+        }
+        boolean resubmitted = seen.submittedAt() != null && submittedAt != null
+            && Math.abs(Duration.between(seen.submittedAt(), submittedAt).toMillis()) > 1;
+        boolean amountMoved = seen.amount() != null && amount != null && seen.amount().compareTo(amount) != 0;
+        if (resubmitted || amountMoved) {
+            throw DamsException.conflict(label + " was changed by the cashier after you opened it — reload and check it again");
+        }
+    }
+
+    private void requireReceiptAsSeen(Long orgId, ReceiveDocument doc, Seen seen) {
+        if (seen == null) {
+            return;
+        }
+        BigDecimal amount = settlementLineRepo.findByOrgIdAndReceiveDocumentIdOrderByLineNoAsc(orgId, doc.getId()).stream()
+            .map(SettlementLine::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (amount.signum() <= 0) {
+            amount = jobCardRepo.findByIdAndOrgId(doc.getJobCardId(), orgId).map(JobCard::getInvoiceAmount).orElse(BigDecimal.ZERO);
+        }
+        requireAsSeen(describe(doc), doc.getSubmittedAt(), amount, seen);
+    }
+
+    private void requireExpenseAsSeen(Long orgId, ExpenseDocument doc, Seen seen) {
+        if (seen == null) {
+            return;
+        }
+        BigDecimal amount = expenseLineRepo.findByOrgIdAndExpenseDocumentIdOrderByLineNoAsc(orgId, doc.getId()).stream()
+            .map(l -> l.getAmount()).reduce(BigDecimal.ZERO, BigDecimal::add);
+        requireAsSeen(describe(doc), doc.getSubmittedAt(), amount, seen);
+    }
+
+    @Transactional
+    public ReceiveDocumentResponse verifyReceipt(Long id, Seen seen) {
+        Long orgId = TenantContext.requireOrgId();
+        requireReceiptAsSeen(orgId, loadReceipt(orgId, id), seen);
+        return verifyReceipt(id);
+    }
+
+    @Transactional
+    public ReceiveDocumentResponse directApproveReceipt(Long id, Seen seen) {
+        Long orgId = TenantContext.requireOrgId();
+        requireReceiptAsSeen(orgId, loadReceipt(orgId, id), seen);
+        return directApproveReceipt(id);
+    }
+
+    @Transactional
+    public ExpenseDocumentResponse verifyExpense(Long id, Seen seen) {
+        Long orgId = TenantContext.requireOrgId();
+        requireExpenseAsSeen(orgId, loadExpense(orgId, id), seen);
+        return verifyExpense(id);
+    }
+
+    @Transactional
+    public CashDocumentResponse verifyCash(Long id, Seen seen) {
+        Long orgId = TenantContext.requireOrgId();
+        CashDocument doc = cashDocumentRepo.findByIdAndOrgId(id, orgId)
+            .orElseThrow(() -> DamsException.notFound("Cash document", id));
+        requireAsSeen(doc.getDocumentNo(), doc.getSubmittedAt(), doc.getAmount(), seen);
+        return verifyCash(id);
+    }
+
     // ============================================================ cash transitions
 
     @Transactional
@@ -445,13 +517,14 @@ public class ReviewService {
             return List.of();
         }
         Map<Long, String> branchCodes = new HashMap<>();
+        Set<Long> changed = editLock.changedByCashier(orgId, "CashDocument", docs.stream().map(CashDocument::getId).toList());
         List<ReviewQueueItem> out = new ArrayList<>(docs.size());
         for (CashDocument d : docs) {
             String party = "IN".equals(d.getDirection().name()) ? "Cash IN from bank" : "Cash OUT to bank";
             out.add(new ReviewQueueItem("cash", d.getId(), d.getDocumentNo(),
                 d.getBranchId(), branchCode(orgId, d.getBranchId(), branchCodes),
                 party, "Cash movement", d.getAmount(), false, false, d.getSubmittedAt(),
-                d.getWorkflowStatus().name(), false, false, false, false, null));
+                d.getWorkflowStatus().name(), false, false, false, false, null, d.getWorkflowStatus().name().equals("SUBMITTED") && changed.contains(d.getId())));
         }
         return out;
     }
@@ -466,6 +539,11 @@ public class ReviewService {
 
     @Transactional
     public BulkVerifyResponse bulkVerifyReceipts(List<Long> ids) {
+        return bulkVerifyReceipts(ids, Map.of());
+    }
+
+    @Transactional
+    public BulkVerifyResponse bulkVerifyReceipts(List<Long> ids, Map<Long, Seen> seenById) {
         Long orgId = TenantContext.requireOrgId();
         AppUser me = guard.requireAccountant();
         List<Long> verifiedIds = new ArrayList<>();
@@ -479,6 +557,7 @@ public class ReviewService {
             try {
                 ReceiveDocument doc = loadReceipt(orgId, id);
                 String label = describe(doc);
+                requireReceiptAsSeen(orgId, doc, seenById == null ? null : seenById.get(id));
                 guard.requireCanReview(me, doc.getBranchId(), doc.getCreatedBy(), doc.getLastModifiedBy(), label);
                 if (doc.getWorkflowStatus() != WorkflowStatus.SUBMITTED) {
                     skippedReasons.add(label + " is " + doc.getWorkflowStatus() + " (needs SUBMITTED)");
@@ -553,6 +632,11 @@ public class ReviewService {
 
     @Transactional
     public BulkApproveResponse bulkDirectApproveReceipts(List<Long> ids) {
+        return bulkDirectApproveReceipts(ids, Map.of());
+    }
+
+    @Transactional
+    public BulkApproveResponse bulkDirectApproveReceipts(List<Long> ids, Map<Long, Seen> seenById) {
         Long orgId = TenantContext.requireOrgId();
         AppUser me = guard.requireAccountant();
         requireDirectApproveEnabled(orgId);
@@ -567,6 +651,7 @@ public class ReviewService {
             try {
                 ReceiveDocument doc = loadReceipt(orgId, id);
                 String label = describe(doc);
+                requireReceiptAsSeen(orgId, doc, seenById == null ? null : seenById.get(id));
                 guard.requireCanReview(me, doc.getBranchId(), doc.getCreatedBy(), doc.getLastModifiedBy(), label);
                 if (doc.getWorkflowStatus() != WorkflowStatus.SUBMITTED) {
                     skippedReasons.add(label + " is " + doc.getWorkflowStatus() + " (needs SUBMITTED)");
@@ -789,6 +874,11 @@ public class ReviewService {
 
     @Transactional
     public BulkVerifyResponse bulkVerifyExpenses(List<Long> ids) {
+        return bulkVerifyExpenses(ids, Map.of());
+    }
+
+    @Transactional
+    public BulkVerifyResponse bulkVerifyExpenses(List<Long> ids, Map<Long, Seen> seenById) {
         Long orgId = TenantContext.requireOrgId();
         AppUser me = guard.requireAccountant();
         List<Long> verifiedIds = new ArrayList<>();
@@ -802,6 +892,7 @@ public class ReviewService {
             try {
                 ExpenseDocument doc = loadExpense(orgId, id);
                 String label = describe(doc);
+                requireExpenseAsSeen(orgId, doc, seenById == null ? null : seenById.get(id));
                 guard.requireCanReview(me, doc.getBranchId(), doc.getCreatedBy(), doc.getLastModifiedBy(), label);
                 if (doc.getWorkflowStatus() != ExpenseWorkflowStatus.SUBMITTED) {
                     skippedReasons.add(label + " is " + doc.getWorkflowStatus() + " (needs SUBMITTED)");
@@ -1221,6 +1312,7 @@ public class ReviewService {
         Long creditStatusId = creditStatusId(orgId);
         Set<Long> noFinanceModeIds = noFinanceModeIds(orgId);
 
+        Set<Long> changed = editLock.changedByCashier(orgId, RECEIVE, docs.stream().map(ReceiveDocument::getId).toList());
         List<ReviewQueueItem> out = new ArrayList<>(docs.size());
         for (ReceiveDocument d : docs) {
             JobCard jc = jobCards.get(d.getJobCardId());
@@ -1238,7 +1330,7 @@ public class ReviewService {
             out.add(new ReviewQueueItem("receipt", d.getId(), d.getDocumentNo(),
                 d.getBranchId(), branchCode(orgId, d.getBranchId(), branchCodes),
                 party, category, amount, false, hasOverride, d.getSubmittedAt(),
-                d.getWorkflowStatus().name(), isClaim, isCashEligible, isCredit, false, null));
+                d.getWorkflowStatus().name(), isClaim, isCashEligible, isCredit, false, null, d.getWorkflowStatus().name().equals("SUBMITTED") && changed.contains(d.getId())));
         }
         return out;
     }
@@ -1254,6 +1346,7 @@ public class ReviewService {
         Map<Long, List<ExpenseLine>> linesByDoc = groupExpenseLines(orgId, docs.stream().map(ExpenseDocument::getId).toList());
         Set<Long> claimStatusIds = expenseDocumentService.claimStatusIds(orgId);
 
+        Set<Long> changed = editLock.changedByCashier(orgId, EXPENSE, docs.stream().map(ExpenseDocument::getId).toList());
         List<ReviewQueueItem> out = new ArrayList<>(docs.size());
         for (ExpenseDocument d : docs) {
             String party = receiverNames.getOrDefault(d.getReceiverId(), "—");
@@ -1266,7 +1359,7 @@ public class ReviewService {
                 d.getBranchId(), branchCode(orgId, d.getBranchId(), branchCodes),
                 party, category, amount, d.isOverLimit(), hasOverride, d.getSubmittedAt(),
                 d.getWorkflowStatus().name(), claimStatusIds.contains(d.getBusinessStatusId()), false, false,
-                ExpenseDocumentService.preApprovalCovers(d, amount), d.getApprovalRequestedAt()));
+                ExpenseDocumentService.preApprovalCovers(d, amount), d.getApprovalRequestedAt(), d.getWorkflowStatus().name().equals("SUBMITTED") && changed.contains(d.getId())));
         }
         return out;
     }

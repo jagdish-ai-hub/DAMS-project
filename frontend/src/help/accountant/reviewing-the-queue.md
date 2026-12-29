@@ -33,3 +33,9 @@ Clicking a count box opens the **Pending & closed** window — a full list you c
 In the Pending & closed window, **Export to Excel** (bottom-right) downloads exactly the rows the window is showing, in the same order. Change the filters first and the file changes with them; if you don't touch them, you get what the box you clicked opened with. The receipts and expenses files use the accounts team's import layout: coded column headers (TXNDT, TXNREF, BRNCD …), a CLMAMT column with the amount claimed, status and workflow status near the end, and — for a closed claim — the final amount (CLMFNLAMT) and the reason it differs (CLMOVDRMRK) as the last two columns. The receipts file also carries the customer's GST No (CUSTGST).
 
 For example: you open *Pending*, pick branch PUN and 1–7 Oct, and see 3 receipts worth ₹45,000. The file has one row per payment line — receipt RCV-0012, paid ₹15,000 cash and ₹5,000 UPI, appears on two rows, with the customer, vehicle, job card and invoice repeated on each. The **Transaction Amount** column is filled only on each receipt's first row, so it adds up to ₹45,000 — the same total as the window — and a **Total** row at the bottom shows it.
+
+## Changed by cashier
+
+Until you press **Verify**, the cashier can still correct an entry. It is then marked **Changed by cashier**, and the card shows their reason with the old and new figures.
+
+If they change it while you have it open, **Verify** is refused. Reload the page, check the new figures and verify again.

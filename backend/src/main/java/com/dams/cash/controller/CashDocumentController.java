@@ -1,5 +1,6 @@
 package com.dams.cash.controller;
 
+import com.dams.cash.dto.ReviseCashRequest;
 import com.dams.cash.dto.CashDocumentPatchRequest;
 import com.dams.cash.dto.CashDocumentResponse;
 import com.dams.cash.dto.CreateCashDocumentRequest;
@@ -76,6 +77,13 @@ public class CashDocumentController {
     @PreAuthorize("hasAuthority('CASHIER')")
     public CashDocumentResponse resubmit(@PathVariable Long id) {
         return cashDocumentService.resubmit(id);
+    }
+
+    @PostMapping("/{id}/revise")
+    @Operation(summary = "Cashier corrects a submitted entry that is not verified yet, with a reason")
+    @PreAuthorize("hasAuthority('CASHIER')")
+    public CashDocumentResponse revise(@PathVariable Long id, @Valid @RequestBody ReviseCashRequest request) {
+        return cashDocumentService.revise(id, request);
     }
 
     @DeleteMapping("/{id}")

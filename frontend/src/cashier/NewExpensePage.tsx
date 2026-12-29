@@ -114,6 +114,10 @@ export default function NewExpensePage() {
   const [lines, setLines] = useState<LineRow[]>([freshLine()])
   const [loadedDoc, setLoadedDoc] = useState<ExpenseDocument | null>(null)
 
+  const [changeReason, setChangeReason] = useState('')
+  // rev 110 — the header exactly as it loaded, to tell whether a submitted entry's header was touched.
+  const submittedHeader = useRef('')
+  const snapshotOf = useRef<ExpenseDocument | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -573,11 +577,10 @@ export default function NewExpensePage() {
     }
   }
 
-  async function patchHeader() {
-    if (!loadedDoc) return
-    await expensesApi.patch(loadedDoc.id, {
-      jobCardId: jcPick && jcPick.id !== loadedDoc.jobCardId ? jcPick.id : undefined,
-      clearJobCard: !jcPick && loadedDoc.jobCardId != null ? true : undefined,
+  function headerPayload() {
+    return {
+      jobCardId: jcPick && jcPick.id !== loadedDoc?.jobCardId ? jcPick.id : undefined,
+      clearJobCard: !jcPick && loadedDoc?.jobCardId != null ? true : undefined,
       customerId: customerId ?? undefined,
       newCustomerName: customerId == null && customerName.trim() ? customerName.trim() : undefined,
       vehicleId: vehicleId ?? undefined,
@@ -590,7 +593,71 @@ export default function NewExpensePage() {
       receiverPhone: receiverPhone.trim(),
       expenseCategoryId: Number(expenseCategoryId),
       businessStatusId: Number(businessStatusId),
+    }
+  }
+
+  async function patchHeader() {
+    if (!loadedDoc) return
+    await expensesApi.patch(loadedDoc.id, headerPayload())
+  }
+
+  /** rev 110 — the existing rows that differ from what was submitted, and the ones taken out. */
+  function submittedChanges() {
+    if (!loadedDoc) return { changed: [], added: [], removedLineNos: [] as number[] }
+    const before = new Map(loadedDoc.lines.map((l) => [l.lineNo, l]))
+    const changed = lines.filter((c) => {
+      const e = c.lineNo == null ? undefined : before.get(c.lineNo)
+      return e != null && (
+        Number(c.amount) !== e.amount ||
+        Number(c.subCategoryId) !== e.subCategoryId ||
+        Number(c.expenseModeId) !== e.expenseModeId ||
+        (c.bankId === '' ? null : Number(c.bankId)) !== e.bankId ||
+        (c.transactionRef || null) !== e.transactionRef ||
+        (c.remark || null) !== e.remark ||
+        c.transactionDate !== e.transactionDate
+      )
     })
+    const added = lines.filter((c) => c.lineNo == null && lineHasAmount(c) && c.subCategoryId !== '' && c.expenseModeId !== '')
+    const kept = new Set(lines.map((c) => c.lineNo))
+    return { changed, added, removedLineNos: loadedDoc.lines.map((l) => l.lineNo).filter((n) => !kept.has(n)) }
+  }
+
+  async function reviseSubmitted() {
+    if (!loadedDoc) return
+    const problem = validate(true)
+    if (problem) {
+      setError(problem)
+      return
+    }
+    if (!changeReason.trim()) {
+      setError('Say why you are changing it')
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      const { changed, added, removedLineNos } = submittedChanges()
+      const { data } = await expensesApi.revise(loadedDoc.id, {
+        reason: changeReason.trim(),
+        header: headerChanged ? headerPayload() : undefined,
+        removedLineNos,
+        lines: [...changed, ...added].map((c) => ({
+          lineNo: c.lineNo ?? null,
+          transactionDate: c.transactionDate,
+          subCategoryId: Number(c.subCategoryId),
+          expenseModeId: Number(c.expenseModeId),
+          amount: Number(c.amount),
+          bankId: c.bankId === '' ? null : Number(c.bankId),
+          transactionRef: c.transactionRef || undefined,
+          remark: c.remark || undefined,
+        })),
+      })
+      finish(true, data)
+    } catch (e) {
+      setError(apiError(e, 'Could not resubmit.'))
+    } finally {
+      setBusy(false)
+    }
   }
 
   async function resubmitEdited() {
@@ -709,10 +776,10 @@ export default function NewExpensePage() {
     setBusy(true)
     setError('')
     try {
-      // The server only lets the header change while the expense is a draft or queried; once it
-      // has been reviewed (Submitted / Verified / Approved / Closed) only a new row may be
+      // The server only takes a header patch while the expense is a draft or queried (a submitted one is
+      // corrected through Resubmit, rev 110); once it has been reviewed (Submitted / Verified / Approved / Closed) only a new row may be
       // added, so skip the header patch there or it fails and masks the new line (rev 92).
-      if (headerEditable) await patchHeader()
+      if (headerEditable && !revising) await patchHeader()
       await syncLines(loadedDoc.id)
       const { data } = await expensesApi.get(loadedDoc.id)
       setLoadedDoc(data)
@@ -731,7 +798,7 @@ export default function NewExpensePage() {
           : [freshLine()],
       )
       const ref = data.documentNo ?? `#${data.id}`
-      setNotice(headerEditable
+      setNotice(headerEditable && !revising
         ? `Draft ${ref} saved successfully. Continue editing, attach documents, or Submit when ready.`
         : `${ref} updated — the new expense is added and it is back with the Accountant for review.`)
     } catch (e) {
@@ -761,9 +828,13 @@ export default function NewExpensePage() {
   // rev 54 — a status flagged "requires FM approval" goes through the same flow as over-limit.
   const statusNeedsApproval = statuses.find((s) => s.id === businessStatusId)?.requiresFmApproval === true
   const needsApproval = (limitWarnings.length > 0 || statusNeedsApproval) && !approvalCovers
-  const headerEditable = loadedDoc?.workflowStatus === 'DRAFT' || loadedDoc?.workflowStatus === 'QUERIED'
+  // rev 110 — submitted but not verified: still the cashier's to correct, with a reason. An expense that was
+  // verified before (reopened by a new line) keeps its header locked.
+  const revising = loadedDoc?.workflowStatus === 'SUBMITTED'
+  const reviewedBefore = loadedDoc?.history?.some((h) => h.action === 'Verified' || h.action.startsWith('Approved')) === true
+  const headerEditable = loadedDoc?.workflowStatus === 'DRAFT' || loadedDoc?.workflowStatus === 'QUERIED' || (revising && !reviewedBefore)
   const linesEditable = !awaitingApproval
-    && (!loadedDoc || loadedDoc.workflowStatus === 'DRAFT' || loadedDoc.workflowStatus === 'QUERIED')
+    && (!loadedDoc || loadedDoc.workflowStatus === 'DRAFT' || loadedDoc.workflowStatus === 'QUERIED' || revising)
   // rev 76 — "Transfer to Claim" is a Yes / No dropdown. Yes puts the expense on the claim status behind the scenes.
   const claimStatus = statuses.find((x) => x.triggersClaim === true) ?? null
   const claimYes = claimStatus != null && businessStatusId === claimStatus.id
@@ -778,6 +849,25 @@ export default function NewExpensePage() {
       setBusinessStatusId(plainStatusId ?? plainStatuses[0]?.id ?? businessStatusId)
     }
   }
+
+  useEffect(() => {
+    submittedHeader.current = ''
+    snapshotOf.current = null
+    setChangeReason('')
+  }, [loadedDoc])
+  // The linked job card arrives a moment after the document, so wait for it before remembering the header.
+  useEffect(() => {
+    if (!loadedDoc || snapshotOf.current === loadedDoc || (loadedDoc.jobCardId != null && !jcPick)) return
+    submittedHeader.current = JSON.stringify(headerPayload())
+    snapshotOf.current = loadedDoc
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per loaded document
+  }, [loadedDoc, jcPick])
+
+  // Adding a new row is a plain Save; touching what was already submitted needs a reason and a resubmit.
+  const headerChanged = revising && headerEditable && submittedHeader.current !== ''
+    && JSON.stringify(headerPayload()) !== submittedHeader.current
+  const edits = revising ? submittedChanges() : null
+  const mustResubmit = headerChanged || (edits != null && (edits.changed.length > 0 || edits.removedLineNos.length > 0))
 
   return (
     <div style={{ maxWidth: 940, margin: '0 auto' }}>
@@ -1027,12 +1117,12 @@ export default function NewExpensePage() {
             <h4 style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--navy)' }}>Expense Lines</h4>
             <span style={{ fontSize: '0.74rem', color: 'var(--muted)' }}>breakdown by sub-category / mode</span>
           </div>
-          {!linesEditable && (
+          {(!linesEditable || (revising && loadedDoc?.lines.some((l) => l.locked))) && (
             <div style={{
               background: 'var(--navy3)', border: '1px solid #C9D8F2', color: 'var(--navy)',
               borderRadius: 8, padding: '8px 12px', fontSize: '0.78rem', marginBottom: 10,
             }}>
-              🔒 This expense has already been reviewed — existing lines are locked. Add a new row below for a new expense.
+              🔒 Locked rows have already been checked. Add a new row below for a new expense.
             </div>
           )}
 
@@ -1055,7 +1145,8 @@ export default function NewExpensePage() {
                   const m = modeById(l.expenseModeId)
                   const sc = subById(l.subCategoryId)
                   const over = sc?.limitAmount != null && (Number(l.amount) || 0) > sc.limitAmount
-                  const rowLocked = l.lineNo != null && !linesEditable
+                  const rowLocked = l.lineNo != null && (!linesEditable
+                    || (revising && loadedDoc?.lines.some((x) => x.lineNo === l.lineNo && x.locked) === true))
                   return (
                     <tr key={i} style={rowLocked ? { background: 'var(--bg)' } : undefined}>
                       <td style={cellStyle}>
@@ -1169,7 +1260,15 @@ export default function NewExpensePage() {
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 16, marginTop: 8, borderTop: '1px solid var(--line)', flexWrap: 'wrap' }}>
             <button type="button" onClick={() => navigate(-1)} style={ghostBtn} disabled={busy}>Cancel</button>
-            {isQueried ? (
+            {revising && mustResubmit ? (
+              <>
+                <input aria-label="Reason for the change" value={changeReason} onChange={(e) => setChangeReason(e.target.value)} maxLength={300}
+                  placeholder="Reason for the change (required)" style={{ ...inputStyle, flex: '1 1 220px', maxWidth: 360 }} />
+                <button type="button" onClick={reviseSubmitted} style={primaryBtn(busy)} disabled={busy}>
+                  {busy ? <><Spinner /> Resubmitting…</> : 'Resubmit'}
+                </button>
+              </>
+            ) : isQueried ? (
               <button type="button" onClick={resubmitEdited} style={primaryBtn(busy)} disabled={busy}>
                 {busy ? <><Spinner /> Resubmitting…</> : 'Resubmit'}
               </button>
@@ -1188,7 +1287,7 @@ export default function NewExpensePage() {
                 )}
               </>
             ) : loadedDoc != null ? (
-              // Already reviewed (SUBMITTED/VERIFIED/APPROVED/REJECTED/CLOSED) — existing
+              // Submitted with nothing existing touched, or already reviewed (VERIFIED/APPROVED/REJECTED/CLOSED) — existing
               // lines are locked above, so this can only save a header edit or a brand-new
               // expense row; there's nothing left here to "submit".
               <button type="button" onClick={saveDraftExisting} style={primaryBtn(busy)} disabled={busy}>
@@ -1233,6 +1332,7 @@ function Row({ label, req, children }: { label: string; req?: boolean; children:
 }
 
 function Foot({ k, v }: { k: string; v: string }) {
+
   return (
     <div style={{ textAlign: 'right' }}>
       <div style={{ fontSize: '0.72rem', color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>{k}</div>

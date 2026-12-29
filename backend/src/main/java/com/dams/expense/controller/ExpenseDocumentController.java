@@ -1,5 +1,6 @@
 package com.dams.expense.controller;
 
+import com.dams.expense.dto.ReviseExpenseRequest;
 import com.dams.attachment.dto.AttachmentResponse;
 import com.dams.attachment.entity.ParentType;
 import com.dams.attachment.service.AttachmentService;
@@ -91,6 +92,13 @@ public class ExpenseDocumentController {
     @PreAuthorize("hasAuthority('CASHIER')")
     public ExpenseDocumentResponse transferToClaim(@PathVariable Long id) {
         return expenseDocumentService.transferToClaim(id);
+    }
+
+    @PostMapping("/{id}/revise")
+    @Operation(summary = "Cashier corrects a submitted entry that is not verified yet, with a reason")
+    @PreAuthorize("hasAuthority('CASHIER')")
+    public ExpenseDocumentResponse revise(@PathVariable Long id, @Valid @RequestBody ReviseExpenseRequest request) {
+        return expenseDocumentService.revise(id, request);
     }
 
     @PostMapping("/{id}/lines")

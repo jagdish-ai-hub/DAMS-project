@@ -106,6 +106,7 @@ class ExpenseDocumentServiceTest {
     @Mock private ExpensePostingGuard postingGuard;
     @Mock private CashDateLock cashDateLock;
     @Mock private AuditService auditService;
+    @Mock private com.dams.audit.repository.AuditEventRepository auditEventRepo;
     @Mock private com.dams.audit.service.DocumentHistoryService documentHistoryService;
     @Mock private com.dams.common.security.BranchScope branchScope;
     @Mock private com.dams.customer.service.PartyResolver partyResolver;
@@ -119,7 +120,8 @@ class ExpenseDocumentServiceTest {
             customerRepo, vehicleRepo, branchRepo, expenseCategoryRepo, subCategoryRepo, expenseModeRepo,
             statusRepo, bankRepo, userRepo, attachmentRepo, documentNumberService,
             postingGuard, cashDateLock, auditService, documentHistoryService, branchScope,
-            partyResolver, jobCardService);
+            partyResolver, jobCardService,
+            new com.dams.audit.service.CashierEditLock(auditEventRepo));
         TenantContext.setOrgId(ORG);
         lenient().when(branchScope.canSeeBranch(anyLong())).thenReturn(true);
         lenient().when(partyResolver.resolve(any(), any(), any(), any(), any(), any(), any()))

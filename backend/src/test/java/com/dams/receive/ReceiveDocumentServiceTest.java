@@ -51,6 +51,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -98,6 +99,7 @@ class ReceiveDocumentServiceTest {
     @Mock private ReceivePaymentGuard paymentGuard;
     @Mock private CashDateLock cashDateLock;
     @Mock private AuditService auditService;
+    @Mock private com.dams.audit.repository.AuditEventRepository auditEventRepo;
     @Mock private AttachmentService attachmentService;
     @Mock private com.dams.audit.service.DocumentHistoryService documentHistoryService;
     @Mock private com.dams.common.security.BranchScope branchScope;
@@ -110,7 +112,8 @@ class ReceiveDocumentServiceTest {
             jobCardService, customerRepo, vehicleRepo, branchRepo, categoryRepo, statusRepo, claimTypeRepo,
             settlementModeRepo, bankRepo, userRepo, claimCloseRepo, attachmentRepo,
             documentNumberService, pendingAmountCalculator, paymentGuard, cashDateLock, auditService,
-            attachmentService, documentHistoryService, branchScope);
+            attachmentService, documentHistoryService, branchScope,
+            new com.dams.audit.service.CashierEditLock(auditEventRepo));
         TenantContext.setOrgId(ORG);
         lenient().when(branchScope.canSeeBranch(anyLong())).thenReturn(true);
 
@@ -572,6 +575,85 @@ class ReceiveDocumentServiceTest {
     }
 
     // --- fixtures ---
+
+    // ---- rev 110: the cashier corrects a submitted receipt ----
+
+    @Test
+    void revise_changesAnUncheckedPayment_staysSubmitted_andRecordsReasonAndOldToNew() {
+        ReceiveDocument doc = submittedDoc();
+        SettlementLine line = persistedLine(1);
+        givenDocWithLine(doc, line);
+
+        service.revise(500L, reviseTo(1, "4000", "typed wrong"));
+
+        assertThat(line.getAmount()).isEqualByComparingTo("4000");
+        assertThat(doc.getWorkflowStatus()).isEqualTo(WorkflowStatus.SUBMITTED);
+        assertThat(doc.getSubmittedAt()).isNotNull();
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> detail = ArgumentCaptor.forClass(Map.class);
+        verify(auditService).recordUserEvent(eq("ReceiveDocument"), eq(500L), any(), any(), eq(CASHIER_ID), detail.capture());
+        assertThat(detail.getValue()).containsEntry("changedByCashier", true);
+        assertThat((String) detail.getValue().get("note")).startsWith("typed wrong").contains("₹3133", "₹4000");
+    }
+
+    @Test
+    void revise_refusesAPaymentThatWasAlreadyVerified() {
+        ReceiveDocument doc = submittedDoc();
+        SettlementLine line = persistedLine(1);
+        givenDocWithLine(doc, line);
+        com.dams.audit.entity.AuditEvent verified = new com.dams.audit.entity.AuditEvent();
+        ReflectionTestUtils.setField(verified, "eventType", com.dams.audit.entity.EventType.VERIFIED);
+        ReflectionTestUtils.setField(verified, "createdAt", line.getCreatedAt().plusSeconds(60));
+        when(auditEventRepo.findByOrgIdAndEntityTypeAndEntityIdOrderByCreatedAtDesc(ORG, "ReceiveDocument", 500L))
+            .thenReturn(List.of(verified));
+
+        assertThatThrownBy(() -> service.revise(500L, reviseTo(1, "4000", "typed wrong")))
+            .hasMessageContaining("already been checked");
+        assertThat(line.getAmount()).isEqualByComparingTo("3133");
+    }
+
+    @Test
+    void revise_refusedOnceVerified() {
+        ReceiveDocument doc = submittedDoc();
+        doc.setWorkflowStatus(WorkflowStatus.VERIFIED);
+        when(receiveDocumentRepo.findByIdAndOrgId(500L, ORG)).thenReturn(Optional.of(doc));
+
+        assertThatThrownBy(() -> service.revise(500L, reviseTo(1, "4000", "typed wrong")))
+            .hasMessageContaining("waiting for the accountant");
+    }
+
+    @Test
+    void revise_withNothingDifferent_isRejected() {
+        givenDocWithLine(submittedDoc(), persistedLine(1));
+
+        assertThatThrownBy(() -> service.revise(500L, reviseTo(1, "3133", "no change")))
+            .hasMessageContaining("Nothing was changed");
+    }
+
+    private static ReceiveDocument submittedDoc() {
+        ReceiveDocument d = openDoc();
+        d.setWorkflowStatus(WorkflowStatus.SUBMITTED);
+        return d;
+    }
+
+    private void givenDocWithLine(ReceiveDocument doc, SettlementLine line) {
+        when(receiveDocumentRepo.findByIdAndOrgId(500L, ORG)).thenReturn(Optional.of(doc));
+        lenient().when(settlementLineRepo.findByOrgIdAndReceiveDocumentIdAndLineNo(ORG, 500L, 1)).thenReturn(Optional.of(line));
+        lenient().when(settlementLineRepo.findByOrgIdAndReceiveDocumentIdOrderByLineNoAsc(ORG, 500L)).thenReturn(List.of(line));
+        lenient().when(settlementModeRepo.findByIdAndOrgId(1L, ORG)).thenReturn(Optional.of(mode()));
+    }
+
+    private static com.dams.receive.dto.ReviseReceiptRequest reviseTo(int lineNo, String amount, String reason) {
+        com.dams.receive.dto.ReviseReceiptRequest r = new com.dams.receive.dto.ReviseReceiptRequest();
+        r.setReason(reason);
+        com.dams.receive.dto.ReviseReceiptRequest.Line line = new com.dams.receive.dto.ReviseReceiptRequest.Line();
+        line.setLineNo(lineNo);
+        line.setTransactionDate(LocalDate.of(2026, 8, 30));
+        line.setSettlementModeId(1L);
+        line.setAmount(new BigDecimal(amount));
+        r.setLines(List.of(line));
+        return r;
+    }
 
     private static JobCard jobCard(BigDecimal invoice) {
         JobCard jc = new JobCard();

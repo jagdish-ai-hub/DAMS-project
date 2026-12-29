@@ -1,5 +1,7 @@
 package com.dams.expense.service;
 
+import com.dams.audit.service.CashierEditLock;
+import com.dams.expense.dto.ReviseExpenseRequest;
 import com.dams.common.security.ActingDetails;
 import com.dams.attachment.entity.ParentType;
 import com.dams.attachment.repository.AttachmentRepository;
@@ -90,6 +92,8 @@ public class ExpenseDocumentService {
     private static final Logger log = LoggerFactory.getLogger(ExpenseDocumentService.class);
     private static final String ENTITY = "ExpenseDocument";
 
+    private final CashierEditLock editLock;
+
     private final ExpenseDocumentRepository expenseDocumentRepo;
     private final ExpenseLineRepository expenseLineRepo;
     private final ReceiverRepository receiverRepo;
@@ -134,7 +138,9 @@ public class ExpenseDocumentService {
                                   DocumentHistoryService documentHistoryService,
                                   BranchScope branchScope,
                                   PartyResolver partyResolver,
-                                  JobCardService jobCardService) {
+                                  JobCardService jobCardService,
+                                  CashierEditLock editLock) {
+        this.editLock = editLock;
         this.expenseDocumentRepo = expenseDocumentRepo;
         this.expenseLineRepo = expenseLineRepo;
         this.receiverRepo = receiverRepo;
@@ -409,14 +415,84 @@ public class ExpenseDocumentService {
         return assemble(doc);
     }
 
+    /**
+     * rev 110 — the Cashier corrects a SUBMITTED expense that nobody has verified yet. Header, changed, new and
+     * removed lines are saved together, with a reason; it stays SUBMITTED and the history keeps old → new.
+     */
     @Transactional
-    public ExpenseDocumentResponse patch(Long documentId, ExpensePatchRequest request) {
+    public ExpenseDocumentResponse revise(Long documentId, ReviseExpenseRequest request) {
         Long orgId = TenantContext.requireOrgId();
         ExpenseDocument doc = load(orgId, documentId);
         AppUser me = postingGuard.requireCanPost(orgId, jobCardOrNull(orgId, doc));
-        requireEditableHeader(doc);
-        requireNotAwaitingApproval(doc);
+        if (doc.getWorkflowStatus() != ExpenseWorkflowStatus.SUBMITTED) {
+            throw DamsException.conflict("Document " + describe(doc) + " is " + doc.getWorkflowStatus()
+                + " — it can only be changed while it is waiting for the accountant");
+        }
 
+        CashierEditLock.Lock lock = editLock.forDocument(orgId, ENTITY, doc.getId());
+        List<String> changes = new ArrayList<>();
+        if (request.getHeader() != null) {
+            Map<String, String> before = headerSnapshot(orgId, doc);
+            applyHeader(orgId, doc, request.getHeader());
+            postingGuard.requireCanPost(orgId, jobCardOrNull(orgId, doc));
+            headerSnapshot(orgId, doc).forEach((label, now) -> {
+                if (!now.equals(before.get(label))) {
+                    changes.add(label + " " + before.get(label) + " → " + now);
+                }
+            });
+            if (!changes.isEmpty() && lock.everReviewed()) {
+                throw DamsException.conflict("Document " + describe(doc)
+                    + " was verified before — only its new lines can be changed");
+            }
+        }
+        for (Integer lineNo : request.getRemovedLineNos()) {
+            ExpenseLine line = revisableLine(orgId, doc, lock, lineNo);
+            requireCashDayOpen(orgId, doc, line);
+            changes.add("Line " + lineNo + " removed (" + describeLine(orgId, line) + ")");
+            expenseLineRepo.delete(line);
+        }
+        boolean allowZero = allowsZeroAmount(orgId, doc);
+        for (ReviseExpenseRequest.Line input : request.getLines()) {
+            if (input.getLineNo() == null) {
+                ExpenseLine added = appendLines(orgId, doc, List.of(input), me.getId(), doc.getExpenseCategoryId()).get(0);
+                changes.add("Line " + added.getLineNo() + " added (" + describeLine(orgId, added) + ")");
+                auditService.recordUserEvent(ENTITY, doc.getId(), doc.getBranchId(), EventType.LINE_ADDED, me.getId(),
+                    orderedDetail("lineNo", added.getLineNo(), "amount", added.getAmount()));
+                continue;
+            }
+            ExpenseLine line = expenseLineRepo
+                .findByOrgIdAndExpenseDocumentIdAndLineNo(orgId, documentId, input.getLineNo())
+                .orElseThrow(() -> DamsException.notFound("Expense line", "lineNo", input.getLineNo()));
+            if (sameAs(line, input)) {
+                continue;
+            }
+            revisableLine(orgId, doc, lock, input.getLineNo());
+            requireCashDayOpen(orgId, doc, line);
+            String before = describeLine(orgId, line);
+            applyLineInput(orgId, doc.getBranchId(), line, input, doc.getExpenseCategoryId(), allowZero);
+            expenseLineRepo.save(line);
+            changes.add("Line " + input.getLineNo() + ": " + before + " → " + describeLine(orgId, line));
+        }
+        if (changes.isEmpty()) {
+            throw DamsException.badRequest("Nothing was changed on " + describe(doc));
+        }
+        if (expenseLineRepo.findByOrgIdAndExpenseDocumentIdOrderByLineNoAsc(orgId, doc.getId()).isEmpty()) {
+            throw DamsException.badRequest("A submitted expense needs at least one line (document " + describe(doc) + ")");
+        }
+        requireNoZeroLinesUnlessClaim(orgId, doc);
+
+        doc.setSubmittedAt(Instant.now());
+        doc.setLastModifiedBy(me.getId());
+        recomputeOverLimit(orgId, doc);
+        expenseDocumentRepo.save(doc);
+        auditService.recordUserEvent(ENTITY, doc.getId(), doc.getBranchId(), EventType.SUBMITTED, me.getId(),
+            changeDetail(doc.getDocumentNo(), request.getReason(), changes));
+        log.info("ExpenseDocument changed by cashier: orgId={} branchId={} docId={} documentNo={} by={} changes={}",
+            orgId, doc.getBranchId(), doc.getId(), doc.getDocumentNo(), me.getId(), changes.size());
+        return assemble(doc);
+    }
+
+    private void applyHeader(Long orgId, ExpenseDocument doc, ExpensePatchRequest request) {
         if (request.getJobCardId() != null && !request.getJobCardId().equals(doc.getJobCardId())) {
             JobCard next = jobCardRepo.findByIdAndOrgId(request.getJobCardId(), orgId)
                 .orElseThrow(() -> DamsException.notFound("Job card", request.getJobCardId()));
@@ -473,6 +549,69 @@ public class ExpenseDocumentService {
             ExpenseBusinessStatus next = requireActiveStatus(orgId, request.getBusinessStatusId());
             doc.setBusinessStatusId(next.getId());
         }
+    }
+
+    private ExpenseLine revisableLine(Long orgId, ExpenseDocument doc, CashierEditLock.Lock lock, Integer lineNo) {
+        ExpenseLine line = expenseLineRepo.findByOrgIdAndExpenseDocumentIdAndLineNo(orgId, doc.getId(), lineNo)
+            .orElseThrow(() -> DamsException.notFound("Expense line", "lineNo", lineNo));
+        if (lock.isLocked(line.getLineNo(), line.getCreatedAt(), line.getOverriddenBy())) {
+            throw DamsException.conflict("Line " + lineNo + " of " + describe(doc) + " has already been checked — it can't be changed");
+        }
+        return line;
+    }
+
+    private void requireCashDayOpen(Long orgId, ExpenseDocument doc, ExpenseLine line) {
+        ExpenseMode mode = expenseModeRepo.findByIdAndOrgId(line.getExpenseModeId(), orgId).orElse(null);
+        cashDateLock.requireCashLineDateOpen(orgId, doc.getBranchId(), line.getTransactionDate(),
+            mode != null && mode.isCash(), "expense");
+    }
+
+    private static boolean sameAs(ExpenseLine line, ExpenseLineInput in) {
+        return line.getAmount().compareTo(in.getAmount()) == 0
+            && line.getTransactionDate().equals(in.getTransactionDate())
+            && line.getSubCategoryId().equals(in.getSubCategoryId())
+            && line.getExpenseModeId().equals(in.getExpenseModeId())
+            && java.util.Objects.equals(line.getBankId(), in.getBankId())
+            && java.util.Objects.equals(line.getTransactionRef(), blankToNull(in.getTransactionRef()))
+            && java.util.Objects.equals(line.getRemark(), blankToNull(in.getRemark()));
+    }
+
+    /** One line in words, for the change history. */
+    private String describeLine(Long orgId, ExpenseLine line) {
+        String sub = subCategoryRepo.findByIdAndOrgId(line.getSubCategoryId(), orgId).map(x -> x.getName()).orElse("?");
+        String mode = expenseModeRepo.findByIdAndOrgId(line.getExpenseModeId(), orgId).map(ExpenseMode::getName).orElse("?");
+        return "₹" + line.getAmount().stripTrailingZeros().toPlainString() + " " + sub + " " + mode + " " + line.getTransactionDate()
+            + (line.getTransactionRef() == null ? "" : " ref " + line.getTransactionRef())
+            + (line.getRemark() == null ? "" : " (" + line.getRemark() + ")");
+    }
+
+    private Map<String, String> headerSnapshot(Long orgId, ExpenseDocument doc) {
+        Map<String, String> m = new java.util.LinkedHashMap<>();
+        m.put("Job card", doc.getJobCardId() == null ? "none" : "#" + doc.getJobCardId());
+        m.put("Customer", text(doc.getCustomerName()));
+        m.put("Vehicle", text(doc.getVehicleNo()));
+        m.put("Job ID", text(doc.getDbmId()));
+        m.put("Invoice no", text(doc.getInvoiceNo()));
+        m.put("Receiver", text(doc.getReceiverId() == null ? null
+            : receiverRepo.findByIdAndOrgId(doc.getReceiverId(), orgId).map(x -> x.getName()).orElse(null)));
+        m.put("Category", text(expenseCategoryRepo.findByIdAndOrgId(doc.getExpenseCategoryId(), orgId).map(x -> x.getName()).orElse(null)));
+        m.put("Status", text(statusRepo.findByIdAndOrgId(doc.getBusinessStatusId(), orgId).map(x -> x.getName()).orElse(null)));
+        return m;
+    }
+
+    private static String text(String s) {
+        return s == null || s.isBlank() ? "—" : s;
+    }
+
+    @Transactional
+    public ExpenseDocumentResponse patch(Long documentId, ExpensePatchRequest request) {
+        Long orgId = TenantContext.requireOrgId();
+        ExpenseDocument doc = load(orgId, documentId);
+        AppUser me = postingGuard.requireCanPost(orgId, jobCardOrNull(orgId, doc));
+        requireEditableHeader(doc);
+        requireNotAwaitingApproval(doc);
+
+        applyHeader(orgId, doc, request);
         requireNoZeroLinesUnlessClaim(orgId, doc);
         doc.setLastModifiedBy(me.getId());
         recomputeOverLimit(orgId, doc);
@@ -972,7 +1111,7 @@ public class ExpenseDocumentService {
 
         String branchCode = branch != null ? branch.getCode() : "?";
         List<ExpenseLine> lines = expenseLineRepo.findByOrgIdAndExpenseDocumentIdOrderByLineNoAsc(orgId, doc.getId());
-        List<ExpenseLineResponse> lineDtos = toLineDtos(orgId, lines);
+        List<ExpenseLineResponse> lineDtos = toLineDtos(orgId, lines, editLock.forDocument(orgId, ENTITY, doc.getId()));
         BigDecimal total = lines.stream().map(ExpenseLine::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
         String createdByName = userRepo.findByIdAndOrganization_Id(doc.getCreatedBy(), orgId).map(AppUser::getName).orElse(null);
 
@@ -1028,7 +1167,7 @@ public class ExpenseDocumentService {
             documentHistoryService.forDocument(ENTITY, doc.getId()));
     }
 
-    private List<ExpenseLineResponse> toLineDtos(Long orgId, List<ExpenseLine> lines) {
+    private List<ExpenseLineResponse> toLineDtos(Long orgId, List<ExpenseLine> lines, CashierEditLock.Lock lock) {
         Map<Long, ExpenseSubCategory> subs = subCategoryRepo.findByOrgIdOrderBySortOrderAscIdAsc(orgId).stream()
             .collect(Collectors.toMap(ExpenseSubCategory::getId, s -> s));
         Map<Long, String> modeNames = expenseModeRepo.findByOrgIdOrderBySortOrderAscIdAsc(orgId).stream()
@@ -1061,7 +1200,8 @@ public class ExpenseDocumentService {
                 l.getOverrideReason(),
                 l.getOverriddenAt(),
                 (int) attachmentRepo.countByOrgIdAndParentTypeAndParentId(orgId, ParentType.EXPENSE_LINE, l.getId()),
-                l.getCreatedAt());
+                l.getCreatedAt(),
+                lock.isLocked(l.getLineNo(), l.getCreatedAt(), l.getOverriddenBy()));
         }).toList();
     }
 
@@ -1085,4 +1225,15 @@ public class ExpenseDocumentService {
     private static String blankToNull(String s) {
         return (s == null || s.isBlank()) ? null : s.trim();
     }
+
+    /** History detail of a cashier's change to a submitted entry (rev 110). */
+    private static Map<String, Object> changeDetail(String documentNo, String reason, List<String> changes) {
+        Map<String, Object> d = new java.util.LinkedHashMap<>();
+        d.put("documentNo", documentNo);
+        d.put("resubmit", true);
+        d.put("changedByCashier", true);
+        d.put("note", reason.trim() + " — " + String.join("; ", changes));
+        return d;
+    }
+
 }

@@ -1,5 +1,6 @@
 package com.dams.receive.controller;
 
+import com.dams.receive.dto.ReviseReceiptRequest;
 import com.dams.attachment.dto.AttachmentResponse;
 import com.dams.attachment.entity.ParentType;
 import com.dams.attachment.service.AttachmentService;
@@ -70,6 +71,13 @@ public class ReceiveDocumentController {
     @PreAuthorize("hasAuthority('CASHIER')")
     public ReceiveDocumentResponse resubmit(@PathVariable Long id) {
         return receiveDocumentService.resubmit(id);
+    }
+
+    @PostMapping("/{id}/revise")
+    @Operation(summary = "Cashier corrects a submitted entry that is not verified yet, with a reason")
+    @PreAuthorize("hasAuthority('CASHIER')")
+    public ReceiveDocumentResponse revise(@PathVariable Long id, @Valid @RequestBody ReviseReceiptRequest request) {
+        return receiveDocumentService.revise(id, request);
     }
 
     @PostMapping("/{id}/lines")

@@ -21,6 +21,8 @@ export interface DocumentHistoryEntry {
 
 export interface SettlementLine {
   id: number
+  /** rev 110 — a reviewer has dealt with it, so the cashier can't change it. */
+  locked?: boolean
   lineNo: number
   lineId: string | null
   transactionDate: string
@@ -142,6 +144,10 @@ export const receiptsApi = {
   },
   submit(id: number) {
     return api.post<ReceiveDocument>(`/api/v1/receipts/${id}/submit`)
+  },
+  /** rev 110 — correct a submitted receipt (saved in one step, reason required). */
+  revise(id: number, body: { reason: string; header?: object; lines: (SettlementLineInput & { lineNo: number | null })[]; removedLineNos: number[] }) {
+    return api.post<ReceiveDocument>(`/api/v1/receipts/${id}/revise`, body)
   },
   resubmit(id: number) {
     return api.post<ReceiveDocument>(`/api/v1/receipts/${id}/resubmit`)

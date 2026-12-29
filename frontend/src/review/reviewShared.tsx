@@ -194,6 +194,17 @@ const lcell = { padding: '8px 6px', borderTop: '1px solid var(--line)', fontSize
  * that settlement lines already have. Receive documents only — an expense has no invoice
  * amount. Gated by {@code canOverride}, same as line overrides.
  */
+/** rev 110 — says up front that the cashier changed a submitted entry, with the reason and old → new figures. */
+function ChangedByCashier({ doc }: { doc: { workflowStatus: string; history: { action: string; note: string | null }[] } }) {
+  const last = [...doc.history].reverse().find((h) => /submitted/i.test(h.action))
+  if (doc.workflowStatus !== 'SUBMITTED' || last?.action !== 'Changed by cashier and resubmitted') return null
+  return (
+    <div role="status" style={{ background: 'var(--amber-bg)', border: '1px solid #EAD3AE', color: 'var(--amber)', borderRadius: 8, padding: '10px 13px', fontSize: '0.82rem', marginBottom: 12 }}>
+      <strong>Changed by cashier.</strong> {last.note}
+    </div>
+  )
+}
+
 export function RecordCard(props: {
   doc: AnyDoc
   canOverride: boolean
@@ -257,6 +268,7 @@ export function RecordCard(props: {
   return (
     <>
       <div style={{ ...card, marginBottom: 14 }}>
+        <ChangedByCashier doc={doc} />
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
           <h2 style={{ fontSize: '1.05rem', color: 'var(--navy)' }}>{party ?? '—'}</h2>
           <span style={{ fontFamily: 'Consolas, monospace', fontSize: '0.78rem', color: 'var(--navy2)' }}>{docNo}</span>
@@ -487,6 +499,7 @@ export function CashRecordCard({ doc, canCorrectDate, busy, onError, onCorrectDa
   return (
     <>
       <div style={{ ...card, marginBottom: 14 }}>
+        <ChangedByCashier doc={doc} />
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
           <h2 style={{ fontSize: '1.05rem', color: 'var(--navy)' }}>
             {inbound ? 'Cash IN from bank' : 'Cash OUT to bank'}

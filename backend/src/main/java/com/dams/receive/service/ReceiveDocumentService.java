@@ -1,5 +1,7 @@
 package com.dams.receive.service;
 
+import com.dams.audit.service.CashierEditLock;
+import com.dams.receive.dto.ReviseReceiptRequest;
 import com.dams.attachment.service.AttachmentService;
 import com.dams.audit.entity.EventType;
 import com.dams.audit.service.AuditService;
@@ -85,6 +87,8 @@ public class ReceiveDocumentService {
     private static final Logger log = LoggerFactory.getLogger(ReceiveDocumentService.class);
     private static final String ENTITY = "ReceiveDocument";
 
+    private final CashierEditLock editLock;
+
     private final ReceiveDocumentRepository receiveDocumentRepo;
     private final SettlementLineRepository settlementLineRepo;
     private final JobCardRepository jobCardRepo;
@@ -131,7 +135,9 @@ public class ReceiveDocumentService {
                                   AuditService auditService,
                                   AttachmentService attachmentService,
                                   DocumentHistoryService documentHistoryService,
-                                  BranchScope branchScope) {
+                                  BranchScope branchScope,
+                                  CashierEditLock editLock) {
+        this.editLock = editLock;
         this.receiveDocumentRepo = receiveDocumentRepo;
         this.settlementLineRepo = settlementLineRepo;
         this.jobCardRepo = jobCardRepo;
@@ -385,6 +391,150 @@ public class ReceiveDocumentService {
         settleIfFullyPaid(orgId, jobCard, doc);
         receiveDocumentRepo.save(doc);
         return assemble(doc);
+    }
+
+    /**
+     * rev 110 — the Cashier corrects a SUBMITTED receipt that nobody has verified yet. Header, changed, new and
+     * removed payments are saved together, with a reason; it stays SUBMITTED and the history keeps old → new.
+     */
+    @Transactional
+    public ReceiveDocumentResponse revise(Long documentId, ReviseReceiptRequest request) {
+        Long orgId = TenantContext.requireOrgId();
+        ReceiveDocument doc = load(orgId, documentId);
+        JobCard jobCard = loadJobCardFor(orgId, doc);
+        AppUser me = paymentGuard.requireCanPost(orgId, jobCard);
+        requireRevisable(orgId, doc, jobCard);
+
+        CashierEditLock.Lock lock = editLock.forDocument(orgId, ENTITY, doc.getId());
+        List<String> changes = new java.util.ArrayList<>();
+        if (request.getHeader() != null) {
+            Map<String, String> before = headerSnapshot(orgId, jobCard);
+            jobCardService.patch(jobCard.getId(), request.getHeader());
+            jobCard = loadJobCardFor(orgId, doc);
+            headerSnapshot(orgId, jobCard).forEach((label, now) -> {
+                if (!now.equals(before.get(label))) {
+                    changes.add(label + " " + before.get(label) + " → " + now);
+                }
+            });
+        }
+        boolean isClaim = jobCard.getClaimTypeId() != null;
+        for (Integer lineNo : request.getRemovedLineNos()) {
+            SettlementLine line = revisableLine(orgId, doc, lock, lineNo);
+            requireCashDayOpen(orgId, doc, line);
+            changes.add("Payment " + lineNo + " removed (" + describeLine(orgId, line) + ")");
+            settlementLineRepo.delete(line);
+        }
+        for (ReviseReceiptRequest.Line input : request.getLines()) {
+            if (input.getLineNo() == null) {
+                SettlementLine added = appendLines(orgId, doc, List.of(input), me.getId(), isClaim).get(0);
+                changes.add("Payment " + added.getLineNo() + " added (" + describeLine(orgId, added) + ")");
+                auditService.recordUserEvent(ENTITY, doc.getId(), doc.getBranchId(), EventType.LINE_ADDED, me.getId(),
+                    orderedDetail("lineNo", added.getLineNo(), "amount", added.getAmount()));
+                continue;
+            }
+            SettlementLine line = settlementLineRepo
+                .findByOrgIdAndReceiveDocumentIdAndLineNo(orgId, documentId, input.getLineNo())
+                .orElseThrow(() -> DamsException.notFound("Settlement line", "lineNo", input.getLineNo()));
+            if (sameAs(line, input)) {
+                continue;
+            }
+            revisableLine(orgId, doc, lock, input.getLineNo());
+            requireCashDayOpen(orgId, doc, line);
+            String before = describeLine(orgId, line);
+            applyLineInput(orgId, doc.getBranchId(), line, input, isClaim);
+            settlementLineRepo.save(line);
+            changes.add("Payment " + input.getLineNo() + ": " + before + " → " + describeLine(orgId, line));
+        }
+        if (changes.isEmpty()) {
+            throw DamsException.badRequest("Nothing was changed on " + describe(doc));
+        }
+        if (settlementLineRepo.findByOrgIdAndReceiveDocumentIdOrderByLineNoAsc(orgId, doc.getId()).isEmpty()) {
+            throw DamsException.badRequest("A submitted receipt needs at least one payment (document " + describe(doc) + ")");
+        }
+
+        doc.setSubmittedAt(Instant.now());
+        doc.setLastModifiedBy(me.getId());
+        auditService.recordUserEvent(ENTITY, doc.getId(), doc.getBranchId(), EventType.SUBMITTED, me.getId(),
+            changeDetail(doc.getDocumentNo(), request.getReason(), changes));
+        // A lower payment or a higher invoice can leave money pending again.
+        if (doc.isSettled() && (jobCard.getInvoiceAmount() == null
+                || pendingAmountCalculator.forJobCard(jobCard).signum() != 0)) {
+            doc.setSettled(false);
+        }
+        settleIfFullyPaid(orgId, jobCard, doc);
+        receiveDocumentRepo.save(doc);
+        log.info("ReceiveDocument changed by cashier: orgId={} branchId={} docId={} documentNo={} by={} changes={}",
+            orgId, doc.getBranchId(), doc.getId(), doc.getDocumentNo(), me.getId(), changes.size());
+        return assemble(doc);
+    }
+
+    private void requireRevisable(Long orgId, ReceiveDocument doc, JobCard jobCard) {
+        if (doc.getWorkflowStatus() != WorkflowStatus.SUBMITTED) {
+            throw DamsException.conflict("Document " + describe(doc) + " is " + doc.getWorkflowStatus()
+                + " — it can only be changed while it is waiting for the accountant");
+        }
+        if (pendingAmountCalculator.hasClaimClose(orgId, jobCard.getId())) {
+            throw DamsException.conflict("The claim on the job card of " + describe(doc) + " is closed — it can't be changed");
+        }
+    }
+
+    private SettlementLine revisableLine(Long orgId, ReceiveDocument doc, CashierEditLock.Lock lock, Integer lineNo) {
+        SettlementLine line = settlementLineRepo
+            .findByOrgIdAndReceiveDocumentIdAndLineNo(orgId, doc.getId(), lineNo)
+            .orElseThrow(() -> DamsException.notFound("Settlement line", "lineNo", lineNo));
+        if (lock.isLocked(line.getLineNo(), line.getCreatedAt(), line.getOverriddenBy())) {
+            throw DamsException.conflict("Payment " + lineNo + " of " + describe(doc)
+                + " has already been checked — it can't be changed");
+        }
+        return line;
+    }
+
+    private void requireCashDayOpen(Long orgId, ReceiveDocument doc, SettlementLine line) {
+        SettlementMode mode = settlementModeRepo.findByIdAndOrgId(line.getSettlementModeId(), orgId).orElse(null);
+        cashDateLock.requireCashLineDateOpen(orgId, doc.getBranchId(), line.getTransactionDate(),
+            mode != null && mode.isCash(), "settlement");
+    }
+
+    private static boolean sameAs(SettlementLine line, SettlementLineInput in) {
+        return line.getAmount().compareTo(in.getAmount()) == 0
+            && line.getTransactionDate().equals(in.getTransactionDate())
+            && line.getSettlementModeId().equals(in.getSettlementModeId())
+            && java.util.Objects.equals(line.getBankId(), in.getBankId())
+            && java.util.Objects.equals(line.getTransactionRef(), blankToNull(in.getTransactionRef()))
+            && java.util.Objects.equals(line.getRemark(), blankToNull(in.getRemark()));
+    }
+
+    /** One payment in words, for the change history. */
+    private String describeLine(Long orgId, SettlementLine line) {
+        String mode = settlementModeRepo.findByIdAndOrgId(line.getSettlementModeId(), orgId)
+            .map(SettlementMode::getName).orElse("?");
+        String bank = line.getBankId() == null ? ""
+            : " " + bankRepo.findByIdAndOrgId(line.getBankId(), orgId).map(b -> b.getName()).orElse("?");
+        return "₹" + line.getAmount().stripTrailingZeros().toPlainString() + " " + mode + bank + " " + line.getTransactionDate()
+            + (line.getTransactionRef() == null ? "" : " ref " + line.getTransactionRef())
+            + (line.getRemark() == null ? "" : " (" + line.getRemark() + ")");
+    }
+
+    private Map<String, String> headerSnapshot(Long orgId, JobCard jc) {
+        Map<String, String> m = new java.util.LinkedHashMap<>();
+        m.put("Invoice no", text(jc.getInvoiceNo()));
+        m.put("Invoice amount", jc.getInvoiceAmount() == null ? "—" : "₹" + jc.getInvoiceAmount().stripTrailingZeros().toPlainString());
+        m.put("Vehicle", text(jc.getVehicleId() == null ? jc.getVehicleNoText()
+            : vehicleRepo.findByIdAndOrgId(jc.getVehicleId(), orgId).map(Vehicle::getVehicleNo).orElse(null)));
+        m.put("Contact", text(jc.getContactPhone()));
+        m.put("Chassis", text(jc.getChassisNo()));
+        m.put("Job ID", text(jc.getDbmId()));
+        m.put("Customer type", jc.isB2b() ? "B2B" : "B2C");
+        m.put("GST no", text(jc.getGstNo()));
+        m.put("Category", text(categoryRepo.findByIdAndOrgId(jc.getCategoryId(), orgId).map(c -> c.getName()).orElse(null)));
+        m.put("Claim type", text(jc.getClaimTypeId() == null ? null
+            : claimTypeRepo.findByIdAndOrgId(jc.getClaimTypeId(), orgId).map(c -> c.getName()).orElse(null)));
+        m.put("Status", text(statusRepo.findByIdAndOrgId(jc.getBusinessStatusId(), orgId).map(s -> s.getName()).orElse(null)));
+        return m;
+    }
+
+    private static String text(String s) {
+        return s == null || s.isBlank() ? "—" : s;
     }
 
     @Transactional
@@ -643,7 +793,8 @@ public class ReceiveDocumentService {
 
         List<SettlementLine> lines = settlementLineRepo
             .findByOrgIdAndReceiveDocumentIdOrderByLineNoAsc(orgId, doc.getId());
-        List<SettlementLineResponse> lineDtos = toLineDtos(orgId, lines);
+        List<SettlementLineResponse> lineDtos = toLineDtos(orgId, lines,
+            editLock.forDocument(orgId, ENTITY, doc.getId()));
 
         BigDecimal totalReceived = lines.stream()
             .map(SettlementLine::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -697,7 +848,7 @@ public class ReceiveDocumentService {
             documentHistoryService.forDocument(ENTITY, doc.getId()));
     }
 
-    private List<SettlementLineResponse> toLineDtos(Long orgId, List<SettlementLine> lines) {
+    private List<SettlementLineResponse> toLineDtos(Long orgId, List<SettlementLine> lines, CashierEditLock.Lock lock) {
         Map<Long, String> modeNames = settlementModeRepo.findByOrgIdOrderBySortOrderAscIdAsc(orgId).stream()
             .collect(Collectors.toMap(SettlementMode::getId, SettlementMode::getName));
         Map<Long, String> bankNames = bankRepo.findByOrgIdOrderBySortOrderAscIdAsc(orgId).stream()
@@ -729,7 +880,8 @@ public class ReceiveDocumentService {
             l.getOverrideReason(),
             l.getOverriddenAt(),
             attachmentCounts.getOrDefault(l.getId(), 0),
-            l.getCreatedAt()
+            l.getCreatedAt(),
+            lock.isLocked(l.getLineNo(), l.getCreatedAt(), l.getOverriddenBy())
         )).toList();
     }
 
@@ -770,4 +922,15 @@ public class ReceiveDocumentService {
     private static String blankToNull(String s) {
         return (s == null || s.isBlank()) ? null : s.trim();
     }
+
+    /** History detail of a cashier's change to a submitted entry (rev 110). */
+    private static Map<String, Object> changeDetail(String documentNo, String reason, List<String> changes) {
+        Map<String, Object> d = new java.util.LinkedHashMap<>();
+        d.put("documentNo", documentNo);
+        d.put("resubmit", true);
+        d.put("changedByCashier", true);
+        d.put("note", reason.trim() + " — " + String.join("; ", changes));
+        return d;
+    }
+
 }

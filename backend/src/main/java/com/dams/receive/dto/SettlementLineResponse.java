@@ -22,6 +22,7 @@ public record SettlementLineResponse(
     String overrideReason,
     Instant overriddenAt,
     int attachmentCount,
-    Instant createdAt
+    Instant createdAt,
+    boolean locked                   // rev 110 — a reviewer has dealt with it; the cashier can't change it
 ) {
 }

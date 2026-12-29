@@ -32,6 +32,14 @@ public record ReviewQueueItem(
     boolean preApproved,    // expenses only (rev 53) — FM pre-approved it and the total is still
                             // within the approved amount: the Accountant may close it without
                             // a second FM approval, and it stays off the FM's approval list
-    Instant approvalRequestedAt // expenses only (rev 53) — when the Cashier sent it for review
+    Instant approvalRequestedAt, // expenses only (rev 53) — when the Cashier sent it for review
+    boolean changedByCashier    // rev 110 — changed and resubmitted by the Cashier, not yet verified
 ) {
+    public ReviewQueueItem(String type, Long id, String documentNo, Long branchId, String branchCode, String partyName,
+                           String categoryName, BigDecimal amount, boolean overLimit, boolean hasOverride,
+                           Instant submittedAt, String workflowStatus, boolean isClaim, boolean isCashEligible,
+                           boolean isCredit, boolean preApproved, Instant approvalRequestedAt) {
+        this(type, id, documentNo, branchId, branchCode, partyName, categoryName, amount, overLimit, hasOverride,
+            submittedAt, workflowStatus, isClaim, isCashEligible, isCredit, preApproved, approvalRequestedAt, false);
+    }
 }

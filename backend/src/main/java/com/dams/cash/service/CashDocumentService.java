@@ -1,5 +1,6 @@
 package com.dams.cash.service;
 
+import com.dams.cash.dto.ReviseCashRequest;
 import com.dams.common.security.ActingDetails;
 import com.dams.audit.entity.EventType;
 import com.dams.audit.service.AuditService;
@@ -153,16 +154,41 @@ public class CashDocumentService {
         return assemble(doc);
     }
 
+    /**
+     * rev 110 — the Cashier corrects a SUBMITTED cash movement that nobody has verified yet, with a reason. It stays
+     * SUBMITTED and the history keeps old → new. A movement dated in a closed cash day stays as it is.
+     */
     @Transactional
-    public CashDocumentResponse patch(Long id, CashDocumentPatchRequest request) {
+    public CashDocumentResponse revise(Long id, ReviseCashRequest request) {
         Long orgId = TenantContext.requireOrgId();
         AppUser me = guard.requireCashier(orgId);
         CashDocument doc = load(orgId, id);
-        if (doc.getWorkflowStatus() != CashWorkflowStatus.DRAFT
-            && doc.getWorkflowStatus() != CashWorkflowStatus.QUERIED) {
-            throw DamsException.conflict("A cash movement can only be edited while it is a draft or"
-                + " queried (document " + describe(doc) + " is " + doc.getWorkflowStatus() + ")");
+        if (doc.getWorkflowStatus() != CashWorkflowStatus.SUBMITTED) {
+            throw DamsException.conflict("Document " + describe(doc) + " is " + doc.getWorkflowStatus()
+                + " — it can only be changed while it is waiting for the accountant");
         }
+        Map<String, String> before = snapshot(orgId, doc);
+        applyPatch(orgId, doc, request.getChanges());
+        List<String> changes = new java.util.ArrayList<>();
+        snapshot(orgId, doc).forEach((label, now) -> {
+            if (!now.equals(before.get(label))) {
+                changes.add(label + " " + before.get(label) + " → " + now);
+            }
+        });
+        if (changes.isEmpty()) {
+            throw DamsException.badRequest("Nothing was changed on " + describe(doc));
+        }
+        doc.setSubmittedAt(Instant.now());
+        doc.setLastModifiedBy(me.getId());
+        cashDocumentRepo.save(doc);
+        auditService.recordUserEvent(ENTITY, doc.getId(), doc.getBranchId(), EventType.SUBMITTED, me.getId(),
+            changeDetail(doc.getDocumentNo(), request.getReason(), changes));
+        log.info("Cash document changed by cashier: orgId={} branchId={} docId={} documentNo={} by={}",
+            orgId, doc.getBranchId(), doc.getId(), doc.getDocumentNo(), me.getId());
+        return assemble(doc);
+    }
+
+    private void applyPatch(Long orgId, CashDocument doc, CashDocumentPatchRequest request) {
         cashDateLock.requireCashDateOpen(orgId, doc.getBranchId(), doc.getTransactionDate());
         if (request.getDirection() != null) {
             doc.setDirection(request.getDirection());
@@ -185,6 +211,31 @@ public class CashDocumentService {
         if (request.getRemark() != null) {
             doc.setRemark(blankToNull(request.getRemark()));
         }
+    }
+
+    private Map<String, String> snapshot(Long orgId, CashDocument doc) {
+        Map<String, String> m = new java.util.LinkedHashMap<>();
+        m.put("Direction", doc.getDirection().name());
+        m.put("Date", String.valueOf(doc.getTransactionDate()));
+        m.put("Amount", "₹" + doc.getAmount().stripTrailingZeros().toPlainString());
+        m.put("Bank", doc.getBankId() == null ? "—"
+            : bankRepo.findByIdAndOrgId(doc.getBankId(), orgId).map(b -> b.getName()).orElse("?"));
+        m.put("Transaction ID", doc.getTransactionRef() == null ? "—" : doc.getTransactionRef());
+        m.put("Remark", doc.getRemark() == null ? "—" : doc.getRemark());
+        return m;
+    }
+
+    @Transactional
+    public CashDocumentResponse patch(Long id, CashDocumentPatchRequest request) {
+        Long orgId = TenantContext.requireOrgId();
+        AppUser me = guard.requireCashier(orgId);
+        CashDocument doc = load(orgId, id);
+        if (doc.getWorkflowStatus() != CashWorkflowStatus.DRAFT
+            && doc.getWorkflowStatus() != CashWorkflowStatus.QUERIED) {
+            throw DamsException.conflict("A cash movement can only be edited while it is a draft or"
+                + " queried (document " + describe(doc) + " is " + doc.getWorkflowStatus() + ")");
+        }
+        applyPatch(orgId, doc, request);
         doc.setLastModifiedBy(me.getId());
         cashDocumentRepo.save(doc);
         return assemble(doc);
@@ -279,4 +330,15 @@ public class CashDocumentService {
     private static String blankToNull(String s) {
         return (s == null || s.isBlank()) ? null : s.trim();
     }
+
+    /** History detail of a cashier's change to a submitted entry (rev 110). */
+    private static Map<String, Object> changeDetail(String documentNo, String reason, List<String> changes) {
+        Map<String, Object> d = new java.util.LinkedHashMap<>();
+        d.put("documentNo", documentNo);
+        d.put("resubmit", true);
+        d.put("changedByCashier", true);
+        d.put("note", reason.trim() + " — " + String.join("; ", changes));
+        return d;
+    }
+
 }

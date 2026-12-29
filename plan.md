@@ -7,6 +7,13 @@
 
 ## Revision log
 
+- **rev 110 (2026-12-29)** — **The cashier can correct a submitted entry until it is verified.** Owner report: after
+  submit, lines were locked even though nobody had checked them. New `POST /receipts|expenses|cash-documents/{id}/revise`
+  (one transaction: header, changed / new / removed lines, mandatory reason) writes a `SUBMITTED` audit row with
+  `changedByCashier`, the reason and old → new figures; no migration. Lines already verified or approved, and lines an
+  Accountant added, overrode or re-dated, stay locked (`CashierEditLock`). Verify / direct approve take what the
+  reviewer saw (`seenSubmittedAt`, `seenAmount`) and answer 409 if the cashier changed it since.
+
 - **rev 109 (2026-12-27)** — **"Waiting for accountant" and "Fully paid" are two labels.** My Entries showed a green
   `SETTLED` in place of the review status, so a receipt still waiting for the accountant looked approved (owner report).
   Submitted entries now read *Waiting for accountant* on every screen that shows a status, and a fully paid receipt gets

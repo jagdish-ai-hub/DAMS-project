@@ -362,6 +362,27 @@ in:** a receipt with nothing pending also shows **Fully paid**. "Fully paid"
 never replaces the review status, and is never coloured as if the entry had
 been checked. The word "Settled" is not shown as a status.
 
+### Cashier changes before Verify (rev 110)
+Until the Accountant presses **Verify**, a submitted receipt, expense or cash
+movement is still the Cashier's to correct. While it reads **Waiting for
+accountant** the Cashier may change it and **resubmit**, and a **reason is
+required**. It stays `SUBMITTED`; the reason and the old and new figures are
+written to its history, and the reviewer sees it marked **Changed by cashier**.
+The whole change is saved in one step (never half-applied).
+- **Never changeable this way:** a line that existed when the entry was
+  verified or approved (a receipt reopened by a new payment keeps its old lines
+  locked); a line an Accountant added, overrode or re-dated; a cash line or
+  movement dated in a closed cash day; anything once the job card's claim is
+  closed. A reopened expense also keeps its header locked.
+- Adding a new payment or expense row stays a normal **Save** with no reason:
+  it adds to the record, it does not change what was submitted.
+- From **Verified** onwards nothing changes: the reviewer queries it back.
+- **A reviewer never approves figures they did not see:** Verify (one by one or
+  in bulk) and direct approve are refused if the Cashier changed the entry, or
+  its total moved, after the reviewer opened it; they reload and check again.
+- An expense edited over its limit after submit still needs the Finance
+  Manager: it goes to them after Verify, as a resubmitted query already does.
+
 ### Closing rules — three distinct behaviors, do not conflate them
 1. **Regular receipts close themselves.** No explicit close action exists.
    A receipt stays open, accepting new settlement lines, until Pending

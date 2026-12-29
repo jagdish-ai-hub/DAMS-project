@@ -16,6 +16,9 @@ public interface AuditEventRepository extends JpaRepository<AuditEvent, Long> {
     List<AuditEvent> findByOrgIdAndEntityTypeAndEntityIdOrderByCreatedAtDesc(
         Long orgId, String entityType, Long entityId);
 
+    List<AuditEvent> findByOrgIdAndEntityTypeAndEntityIdInAndEventTypeOrderByCreatedAtDesc(
+        Long orgId, String entityType, Collection<Long> entityIds, EventType eventType);
+
     /**
      * Override Audit — events of one type in a time window, optionally narrowed to a branch
      * or an actor (pass null to skip that filter). Newest first.

@@ -77,6 +77,9 @@ public class DocumentHistoryService {
         return switch (e.getEventType()) {
             case CREATED -> "Created";
             case SUBMITTED -> {
+                if (Boolean.TRUE.equals(d.get("changedByCashier"))) {
+                    yield "Changed by cashier and resubmitted";
+                }
                 if (d.get("reopenedFrom") != null) {
                     yield "Reopened for review (new payment added after " + d.get("reopenedFrom") + ")";
                 }

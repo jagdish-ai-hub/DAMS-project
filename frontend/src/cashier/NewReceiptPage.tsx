@@ -100,6 +100,9 @@ export default function NewReceiptPage() {
   const [filled, setFilled] = useState<Record<string, string>>({})
   const pendingRename = useRef<{ id: number; name: string } | null>(null)
 
+  const [changeReason, setChangeReason] = useState('')
+  // rev 110 — the header exactly as it loaded, to tell whether a submitted entry's header was touched.
+  const submittedHeader = useRef('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -636,9 +639,8 @@ export default function NewReceiptPage() {
     }
   }
 
-  async function patchHeader() {
-    if (!loadedDoc) return
-    await jobCardsApi.patch(loadedDoc.jobCardId, {
+  function headerPayload() {
+    return {
       invoiceNo: invoiceNo.trim(),
       invoiceAmount: invoiceAmount ? Number(invoiceAmount) : undefined,
       clearInvoiceAmount: invoiceAmount ? false : true,
@@ -652,7 +654,69 @@ export default function NewReceiptPage() {
       // 0 clears the claim type; JobCardPatchRequest treats 0 as "not a claim".
       claimTypeId: claimTypeId === '' ? 0 : Number(claimTypeId),
       businessStatusId: Number(businessStatusId),
+    }
+  }
+
+  async function patchHeader() {
+    if (!loadedDoc) return
+    await jobCardsApi.patch(loadedDoc.jobCardId, headerPayload())
+  }
+
+  /** rev 110 — the existing rows that differ from what was submitted, and the ones taken out. */
+  function submittedChanges() {
+    if (!loadedDoc) return { changed: [], added: [], removedLineNos: [] as number[] }
+    const before = new Map(loadedDoc.lines.map((l) => [l.lineNo, l]))
+    const changed = lines.filter((c) => {
+      const e = c.lineNo == null ? undefined : before.get(c.lineNo)
+      return e != null && (
+        Number(c.amount) !== e.amount ||
+        Number(c.settlementModeId) !== e.settlementModeId ||
+        (c.bankId === '' ? null : Number(c.bankId)) !== e.bankId ||
+        (c.transactionRef || null) !== e.transactionRef ||
+        (c.remark || null) !== e.remark ||
+        c.transactionDate !== e.transactionDate
+      )
     })
+    const added = lines.filter((c) => c.lineNo == null && lineHasAmount(c) && c.settlementModeId !== '')
+    const kept = new Set(lines.map((c) => c.lineNo))
+    return { changed, added, removedLineNos: loadedDoc.lines.map((l) => l.lineNo).filter((n) => !kept.has(n)) }
+  }
+
+  async function reviseSubmitted() {
+    if (!loadedDoc) return
+    const problem = validate(true)
+    if (problem) {
+      setError(problem)
+      return
+    }
+    if (!changeReason.trim()) {
+      setError('Say why you are changing it')
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      const { changed, added, removedLineNos } = submittedChanges()
+      const { data } = await receiptsApi.revise(loadedDoc.id, {
+        reason: changeReason.trim(),
+        header: headerChanged ? headerPayload() : undefined,
+        removedLineNos,
+        lines: [...changed, ...added].map((c) => ({
+          lineNo: c.lineNo ?? null,
+          transactionDate: c.transactionDate,
+          settlementModeId: Number(c.settlementModeId),
+          amount: Number(c.amount),
+          bankId: c.bankId === '' ? null : Number(c.bankId),
+          transactionRef: c.transactionRef || undefined,
+          remark: c.remark || undefined,
+        })),
+      })
+      finish(true, data)
+    } catch (e) {
+      setError(apiError(e, 'Could not resubmit.'))
+    } finally {
+      setBusy(false)
+    }
   }
 
   async function resubmitEdited() {
@@ -724,7 +788,9 @@ export default function NewReceiptPage() {
             }))
           : [freshLine('')],
       )
-      setNotice(`Draft ${data.documentNo ?? `#${data.id}`} saved successfully. Continue editing, attach documents, or Submit when ready.`)
+      setNotice(data.workflowStatus === 'DRAFT'
+        ? `Draft ${data.documentNo ?? `#${data.id}`} saved successfully. Continue editing, attach documents, or Submit when ready.`
+        : `${data.documentNo ?? `#${data.id}`} saved.`)
     } catch (e) {
       setError(apiError(e, 'Could not save draft.'))
     } finally {
@@ -743,7 +809,21 @@ export default function NewReceiptPage() {
   // already checked what's on record — an existing line stays locked for the cashier.
   // A brand-new row (lineNo == null) is always addable; the server reopens the document
   // for re-review when that happens (see ReceiveDocumentService.addLine).
-  const linesEditable = !loadedDoc || loadedDoc.workflowStatus === 'DRAFT' || loadedDoc.workflowStatus === 'QUERIED'
+  // rev 110 — submitted but not verified: still the cashier's to correct, with a reason.
+  const revising = loadedDoc?.workflowStatus === 'SUBMITTED'
+  const linesEditable = !loadedDoc || loadedDoc.workflowStatus === 'DRAFT' || loadedDoc.workflowStatus === 'QUERIED' || revising
+
+  useEffect(() => {
+    submittedHeader.current = loadedDoc ? JSON.stringify(headerPayload()) : ''
+    setChangeReason('')
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when a document (re)loads
+  }, [loadedDoc])
+
+  // Adding a new row is a plain Save; touching what was already submitted needs a reason and a resubmit.
+  const headerChanged = revising && submittedHeader.current !== ''
+    && JSON.stringify(headerPayload()) !== submittedHeader.current
+  const edits = revising ? submittedChanges() : null
+  const mustResubmit = headerChanged || (edits != null && (edits.changed.length > 0 || edits.removedLineNos.length > 0))
 
   return (
     <div style={{ maxWidth: 900, margin: '0 auto' }}>
@@ -999,12 +1079,12 @@ export default function NewReceiptPage() {
             <h4 style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--navy)' }}>Settlement Lines</h4>
             <span style={{ fontSize: '0.74rem', color: 'var(--muted)' }}>one row per payment received against this job / cause</span>
           </div>
-          {!linesEditable && (
+          {(!linesEditable || (revising && loadedDoc?.lines.some((l) => l.locked))) && (
             <div style={{
               background: 'var(--navy3)', border: '1px solid #C9D8F2', color: 'var(--navy)',
               borderRadius: 8, padding: '8px 12px', fontSize: '0.78rem', marginBottom: 10,
             }}>
-              🔒 This receipt has already been reviewed — existing lines are locked. Add a new row below for a new payment.
+              🔒 Locked rows have already been checked. Add a new row below for a new payment.
             </div>
           )}
 
@@ -1025,7 +1105,8 @@ export default function NewReceiptPage() {
               <tbody>
                 {lines.map((l, i) => {
                   const m = modeById(l.settlementModeId)
-                  const rowLocked = l.lineNo != null && !linesEditable
+                  const rowLocked = l.lineNo != null && (!linesEditable
+                    || (revising && loadedDoc?.lines.some((x) => x.lineNo === l.lineNo && x.locked) === true))
                   return (
                     <tr key={i} style={rowLocked ? { background: 'var(--bg)' } : undefined}>
                       <td style={cellStyle}>
@@ -1118,7 +1199,15 @@ export default function NewReceiptPage() {
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 16, marginTop: 8, borderTop: '1px solid var(--line)', flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', alignItems: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
               <button type="button" onClick={() => navigate(-1)} style={ghostBtn} disabled={busy}>Cancel</button>
-              {isQueried ? (
+              {revising && mustResubmit ? (
+              <>
+                <input aria-label="Reason for the change" value={changeReason} onChange={(e) => setChangeReason(e.target.value)} maxLength={300}
+                  placeholder="Reason for the change (required)" style={{ ...inputStyle, flex: '1 1 220px', maxWidth: 360 }} />
+                <button type="button" onClick={reviseSubmitted} style={primaryBtn(busy)} disabled={busy}>
+                  {busy ? <><Spinner /> Resubmitting…</> : 'Resubmit'}
+                </button>
+              </>
+            ) : isQueried ? (
                 <button type="button" onClick={resubmitEdited} style={primaryBtn(busy)} disabled={busy}>
                   {busy ? <><Spinner /> Resubmitting…</> : 'Resubmit'}
                 </button>
@@ -1130,7 +1219,7 @@ export default function NewReceiptPage() {
                   </button>
                 </>
               ) : loadedDoc != null ? (
-                // Already reviewed (SUBMITTED/VERIFIED/APPROVED/REJECTED/settled) — existing
+                // Submitted with nothing existing touched, or already reviewed (VERIFIED/APPROVED/REJECTED/settled) — existing
                 // lines are locked above, so this can only save a header edit or a brand-new
                 // payment row; there's nothing left here to "submit".
                 <button type="button" onClick={saveDraftExisting} style={primaryBtn(busy)} disabled={busy}>
@@ -1185,6 +1274,7 @@ function Row({ label, req, filled, children }: { label: string; req?: boolean; f
 
 function Foot({ k, v, tone }: { k: string; v: string; tone?: 'green' | 'amber' }) {
   const color = tone === 'green' ? 'var(--green)' : tone === 'amber' ? 'var(--amber)' : 'var(--ink)'
+
   return (
     <div style={{ textAlign: 'right' }}>
       <div style={{ fontSize: '0.72rem', color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>{k}</div>

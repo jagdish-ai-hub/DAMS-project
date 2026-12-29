@@ -1,5 +1,8 @@
 package com.dams.review.controller;
 
+import com.dams.review.dto.Seen;
+import java.math.BigDecimal;
+import java.time.Instant;
 import com.dams.cash.dto.CashDocumentResponse;
 import com.dams.expense.dto.ExpenseDocumentResponse;
 import com.dams.jobcard.dto.CloseClaimRequest;
@@ -155,29 +158,33 @@ public class ReviewController {
     @PostMapping("/receipts/{id}/verify")
     @Operation(summary = "Verify a submitted receipt — moves it to Finance Manager approval")
     @PreAuthorize("hasAuthority('ACCOUNTANT')")
-    public ReceiveDocumentResponse verifyReceipt(@PathVariable Long id) {
-        return reviewService.verifyReceipt(id);
+    public ReceiveDocumentResponse verifyReceipt(@PathVariable Long id,
+                                          @RequestParam(required = false) Instant seenSubmittedAt,
+                                          @RequestParam(required = false) BigDecimal seenAmount) {
+        return reviewService.verifyReceipt(id, new Seen(seenSubmittedAt, seenAmount));
     }
 
     @PostMapping("/receipts/bulk-verify")
     @Operation(summary = "Bulk-verify submitted receipts — moves them to Finance Manager approval")
     @PreAuthorize("hasAuthority('ACCOUNTANT')")
     public BulkVerifyResponse bulkVerifyReceipts(@Valid @RequestBody BulkVerifyRequest request) {
-        return reviewService.bulkVerifyReceipts(request.ids());
+        return reviewService.bulkVerifyReceipts(request.ids(), request.seen());
     }
 
     @PostMapping("/receipts/{id}/direct-approve")
     @Operation(summary = "Accountant: approve an eligible submitted receipt directly, skipping the Finance Manager (org opt-in required)")
     @PreAuthorize("hasAuthority('ACCOUNTANT')")
-    public ReceiveDocumentResponse directApproveReceipt(@PathVariable Long id) {
-        return reviewService.directApproveReceipt(id);
+    public ReceiveDocumentResponse directApproveReceipt(@PathVariable Long id,
+                                          @RequestParam(required = false) Instant seenSubmittedAt,
+                                          @RequestParam(required = false) BigDecimal seenAmount) {
+        return reviewService.directApproveReceipt(id, new Seen(seenSubmittedAt, seenAmount));
     }
 
     @PostMapping("/receipts/direct-approve")
     @Operation(summary = "Accountant: bulk direct-approve eligible submitted receipts (org opt-in required)")
     @PreAuthorize("hasAuthority('ACCOUNTANT')")
     public BulkApproveResponse bulkDirectApproveReceipts(@Valid @RequestBody BulkVerifyRequest request) {
-        return reviewService.bulkDirectApproveReceipts(request.ids());
+        return reviewService.bulkDirectApproveReceipts(request.ids(), request.seen());
     }
 
     @PostMapping("/receipts/{id}/query")
@@ -251,15 +258,17 @@ public class ReviewController {
     @PostMapping("/expenses/{id}/verify")
     @Operation(summary = "Verify a submitted expense — moves it to Finance Manager approval")
     @PreAuthorize("hasAuthority('ACCOUNTANT')")
-    public ExpenseDocumentResponse verifyExpense(@PathVariable Long id) {
-        return reviewService.verifyExpense(id);
+    public ExpenseDocumentResponse verifyExpense(@PathVariable Long id,
+                                          @RequestParam(required = false) Instant seenSubmittedAt,
+                                          @RequestParam(required = false) BigDecimal seenAmount) {
+        return reviewService.verifyExpense(id, new Seen(seenSubmittedAt, seenAmount));
     }
 
     @PostMapping("/expenses/bulk-verify")
     @Operation(summary = "Bulk-verify submitted expenses — moves them to Finance Manager approval")
     @PreAuthorize("hasAuthority('ACCOUNTANT')")
     public BulkVerifyResponse bulkVerifyExpenses(@Valid @RequestBody BulkVerifyRequest request) {
-        return reviewService.bulkVerifyExpenses(request.ids());
+        return reviewService.bulkVerifyExpenses(request.ids(), request.seen());
     }
 
     @PostMapping("/expenses/{id}/query")
@@ -340,8 +349,10 @@ public class ReviewController {
     @PostMapping("/cash-documents/{id}/verify")
     @Operation(summary = "Verify a submitted cash movement — moves it to Finance Manager approval")
     @PreAuthorize("hasAuthority('ACCOUNTANT')")
-    public CashDocumentResponse verifyCash(@PathVariable Long id) {
-        return reviewService.verifyCash(id);
+    public CashDocumentResponse verifyCash(@PathVariable Long id,
+                                          @RequestParam(required = false) Instant seenSubmittedAt,
+                                          @RequestParam(required = false) BigDecimal seenAmount) {
+        return reviewService.verifyCash(id, new Seen(seenSubmittedAt, seenAmount));
     }
 
     @PostMapping("/cash-documents/{id}/approve")

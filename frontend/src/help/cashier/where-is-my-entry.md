@@ -106,7 +106,10 @@ flowchart TD
 - **Draft** — finish it and press **Submit**. If an expense is over its limit or in a status that needs approval, press **Send for Review** and write **why it is needed** (required).
 - **Approved to submit** *(expense)* — the finance manager said yes. Open it from My Entries and press **Submit**.
 - **Queried** — someone asked a question. Read the note at the top, fix it and press **Resubmit**.
+- **Waiting for accountant** — you can still correct it until they press **Verify**. Open it, change what is wrong, write the **reason** and press **Resubmit**. The accountant sees it marked **Changed by cashier**. Adding a new payment or expense row is a normal **Save**, with no reason.
 - Everything else is with someone else. Nothing for you to do but wait.
+
+A 🔒 row has already been checked and can't be changed. A cash entry on a closed day can't be changed either; ask the Owner to reopen the day.
 
 ## Where to find it
 

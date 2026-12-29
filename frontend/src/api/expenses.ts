@@ -18,6 +18,8 @@ export type PreApprovalStatus = 'PENDING' | 'APPROVED' | 'QUERIED'
 
 export interface ExpenseLine {
   id: number
+  /** rev 110 — a reviewer has dealt with it, so the cashier can't change it. */
+  locked?: boolean
   lineNo: number
   lineId: string | null
   transactionDate: string
@@ -158,6 +160,10 @@ export const expensesApi = {
   },
   submit(id: number) {
     return api.post<ExpenseDocument>(`/api/v1/expenses/${id}/submit`)
+  },
+  /** rev 110 — correct a submitted expense (saved in one step, reason required). */
+  revise(id: number, body: { reason: string; header?: object; lines: (ExpenseLineInput & { lineNo: number | null })[]; removedLineNos: number[] }) {
+    return api.post<ExpenseDocument>(`/api/v1/expenses/${id}/revise`, body)
   },
   resubmit(id: number) {
     return api.post<ExpenseDocument>(`/api/v1/expenses/${id}/resubmit`)

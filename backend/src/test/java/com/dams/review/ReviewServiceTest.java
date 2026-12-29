@@ -94,6 +94,7 @@ class ReviewServiceTest {
     @Mock private BranchScope branchScope;
     @Mock private ReviewGuard guard;
     @Mock private AuditService auditService;
+    @Mock private com.dams.audit.repository.AuditEventRepository auditEventRepo;
     @Mock private AttachmentService attachmentService;
     @Mock private ReceiveDocumentService receiveDocumentService;
     @Mock private ExpenseDocumentService expenseDocumentService;
@@ -109,7 +110,8 @@ class ReviewServiceTest {
     void setUp() {
         service = new ReviewService(receiveDocumentRepo, settlementLineRepo, expenseDocumentRepo, expenseLineRepo,
             jobCardRepo, customerRepo, receiveCategoryRepo, expenseCategoryRepo, receiverRepo, claimCloseRepo,
-            branchRepo, branchScope, guard, auditService, attachmentService, receiveDocumentService, expenseDocumentService,
+            branchRepo, branchScope,
+            new com.dams.audit.service.CashierEditLock(auditEventRepo), guard, auditService, attachmentService, receiveDocumentService, expenseDocumentService,
             cashDocumentRepo, cashDocumentService, organizationRepo, settlementModeRepo, receiveBusinessStatusRepo);
         TenantContext.setOrgId(ORG);
         lenient().when(guard.requireAccountant()).thenReturn(actor(Role.ACCOUNTANT));
@@ -138,6 +140,19 @@ class ReviewServiceTest {
         assertThat(doc.getLastModifiedBy()).isEqualTo(7L);
         verify(auditService).recordUserEvent(eq("ReceiveDocument"), eq(R_ID), eq(BRANCH),
             eq(EventType.VERIFIED), eq(ACTOR_ID), any());
+    }
+
+    @Test
+    void verifyReceipt_refusedWhenTheTotalIsNotWhatTheReviewerSaw() {
+        ReceiveDocument doc = receiveDoc(WorkflowStatus.SUBMITTED);
+        when(receiveDocumentRepo.findByIdAndOrgId(500L, ORG)).thenReturn(Optional.of(doc));
+        SettlementLine line = new SettlementLine();
+        line.setAmount(new java.math.BigDecimal("4000"));
+        when(settlementLineRepo.findByOrgIdAndReceiveDocumentIdOrderByLineNoAsc(eq(ORG), any())).thenReturn(List.of(line));
+
+        assertThatThrownBy(() -> service.verifyReceipt(500L, new com.dams.review.dto.Seen(null, new java.math.BigDecimal("3133"))))
+            .hasMessageContaining("changed by the cashier");
+        assertThat(doc.getWorkflowStatus()).isEqualTo(WorkflowStatus.SUBMITTED);
     }
 
     @Test

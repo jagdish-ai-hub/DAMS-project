@@ -164,12 +164,21 @@ export default function ReviewQueuePage() {
     resetSelection()
   }
 
+  /** rev 110 — what each ticked row showed, so a row the cashier has changed since is skipped. */
+  function seenOnScreen(ids: number[]) {
+    const seen: Record<number, { submittedAt: string | null; amount: number }> = {}
+    for (const it of activeItems ?? []) {
+      if (ids.includes(it.id)) seen[it.id] = { submittedAt: it.submittedAt, amount: it.amount }
+    }
+    return seen
+  }
+
   async function handleBulkVerify() {
     if (selectedIds.length === 0 || type === 'cash') return
     setBulkBusy(true)
     setError('')
     try {
-      const res = await reviewApi.bulkVerify(type, selectedIds)
+      const res = await reviewApi.bulkVerify(type, selectedIds, seenOnScreen(selectedIds))
       const data = res.data
       setFlash(`Bulk verified ${data.verifiedCount} ${type}s successfully.${data.skippedCount > 0 ? ` (${data.skippedCount} skipped due to maker-checker or state)` : ''}`)
       setTimeout(() => setFlash(''), 4000)
@@ -187,7 +196,7 @@ export default function ReviewQueuePage() {
     setBulkBusy(true)
     setError('')
     try {
-      const res = await reviewApi.bulkDirectApproveReceipts(selectedIds)
+      const res = await reviewApi.bulkDirectApproveReceipts(selectedIds, seenOnScreen(selectedIds))
       const data = res.data
       setFlash(`Directly approved ${data.approvedCount} receipt${data.approvedCount === 1 ? '' : 's'}.${data.skippedReasons.length > 0 ? ` (${data.skippedReasons.length} skipped)` : ''}`)
       setTimeout(() => setFlash(''), 4000)
@@ -685,9 +694,10 @@ export function QueueRow({
         <div style={{ fontSize: '0.74rem', color: 'var(--muted)' }}>
           {it.categoryName} · <strong style={{ fontVariantNumeric: 'tabular-nums' }}>{inr(it.amount)}</strong>
         </div>
-        {(it.workflowStatus === 'FM_QUERIED' || it.overLimit || it.hasOverride) && (
+        {(it.workflowStatus === 'FM_QUERIED' || it.changedByCashier || it.overLimit || it.hasOverride || it.preApproved) && (
           <div style={{ display: 'flex', gap: 5, marginTop: 2, flexWrap: 'wrap' }}>
             {it.workflowStatus === 'FM_QUERIED' && <Tag>Queried by Finance</Tag>}
+            {it.changedByCashier && <Tag>Changed by cashier</Tag>}
             {it.hasOverride && <Tag>Overridden</Tag>}
             {it.overLimit && <Tag>Above limit</Tag>}
             {it.preApproved && <Tag>Pre-approved by FM</Tag>}
@@ -1240,7 +1250,7 @@ function RecordDetail(props: {
               <>
                 <button type="button" onClick={() => { setBox(box === 'query' ? null : 'query'); setBoxText(''); setError('') }}
                   style={{ ...ghostBtn, color: 'var(--amber)', minHeight: 36 }}>Query</button>
-                <button type="button" onClick={() => run(() => reviewApi.verify(type, doc.id),
+                <button type="button" onClick={() => run(() => reviewApi.verify(type, doc.id, seenDoc(doc)),
                   // rev 74: an expense that needs no FM step closes itself the moment it is verified.
                   expense && !claimExpense && !(needsFm && !preApproved)
                     ? `${docNo} verified and closed`
@@ -1280,4 +1290,13 @@ function RecordDetail(props: {
       )}
     </div>
   )
+}
+
+/** rev 110 — the submit time and total on the open card, computed the same way as the queue row. */
+function seenDoc(doc: object) {
+  const d = doc as {
+    submittedAt?: string | null; amount?: number; invoiceAmount?: number | null; totalAmount?: number; totalReceived?: number
+  }
+  const total = d.amount ?? d.totalAmount ?? (d.totalReceived && d.totalReceived > 0 ? d.totalReceived : d.invoiceAmount ?? 0)
+  return { submittedAt: d.submittedAt ?? null, amount: total }
 }

@@ -346,7 +346,7 @@ function MovementsTable(props: {
               <tr><td colSpan={7} style={{ padding: 18, color: 'var(--faint)', fontSize: '0.84rem' }}>No cash movements on this day.</td></tr>
             )}
             {props.movements.map((m) => {
-              const editable = !props.locked && (m.workflowStatus === 'DRAFT' || m.workflowStatus === 'QUERIED')
+              const editable = !props.locked && (m.workflowStatus === 'DRAFT' || m.workflowStatus === 'QUERIED' || m.workflowStatus === 'SUBMITTED')
               return (
                 <tr key={m.id}>
                   <td style={cell}><span style={{ fontFamily: 'Consolas, monospace', fontSize: '0.8rem', fontWeight: 700, color: 'var(--navy2)' }}>{m.documentNo ?? 'draft'}</span></td>
@@ -407,6 +407,9 @@ function MovementModal(props: {
   const [error, setError] = useState('')
 
   const queried = edit?.workflowStatus === 'QUERIED'
+  // rev 110 — submitted but not verified: still the cashier's to correct, with a reason.
+  const revising = edit?.workflowStatus === 'SUBMITTED'
+  const [reason, setReason] = useState('')
 
   function body() {
     return {
@@ -428,10 +431,13 @@ function MovementModal(props: {
   async function save(submit: boolean) {
     const problem = validate()
     if (problem) { setError(problem); return }
+    if (revising && !reason.trim()) { setError('Say why you are changing it'); return }
     setBusy(true)
     setError('')
     try {
-      if (edit) {
+      if (edit && revising) {
+        await cashApi.revise(edit.id, reason.trim(), body())
+      } else if (edit) {
         await cashApi.patch(edit.id, body())
         if (queried) await cashApi.resubmit(edit.id)
         else if (submit) await cashApi.submit(edit.id)
@@ -454,8 +460,8 @@ function MovementModal(props: {
       footer={
         <>
           <button type="button" onClick={props.onClose} style={ghostBtn} disabled={busy}>Cancel</button>
-          {queried ? (
-            <button type="button" onClick={() => save(true)} style={primaryBtn(busy)} disabled={busy}>Save & Resubmit</button>
+          {queried || revising ? (
+            <button type="button" onClick={() => save(true)} style={primaryBtn(busy)} disabled={busy}>{revising ? 'Resubmit' : 'Save & Resubmit'}</button>
           ) : (
             <>
               <button type="button" onClick={() => save(false)} style={ghostBtn} disabled={busy}>Save Draft</button>
@@ -504,6 +510,11 @@ function MovementModal(props: {
       <label style={fieldLabel}>Remark
         <input value={remark} onChange={(e) => setRemark(e.target.value)} style={inputStyle} />
       </label>
+      {revising && (
+        <label style={fieldLabel}>Reason for the change
+          <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder="e.g. typed the wrong amount" style={inputStyle} />
+        </label>
+      )}
     </Modal>
   )
 }

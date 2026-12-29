@@ -140,6 +140,10 @@ export const cashApi = {
   submit(id: number) {
     return api.post<CashDocument>(`/api/v1/cash-documents/${id}/submit`)
   },
+  /** rev 110 — correct a submitted cash movement, with a reason. */
+  revise(id: number, reason: string, changes: object) {
+    return api.post<CashDocument>(`/api/v1/cash-documents/${id}/revise`, { reason, changes })
+  },
   resubmit(id: number) {
     return api.post<CashDocument>(`/api/v1/cash-documents/${id}/resubmit`)
   },

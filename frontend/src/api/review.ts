@@ -3,6 +3,15 @@ import type { ReceiveDocument } from './receipts'
 import type { ExpenseDocument } from './expenses'
 import type { CashDocument } from './cash'
 
+/** rev 110 — what the reviewer had on screen; the server refuses to approve if the cashier changed it since. */
+export interface Seen {
+  submittedAt: string | null
+  amount: number
+}
+
+const seenParams = (seen?: Seen) =>
+  seen ? { params: { seenSubmittedAt: seen.submittedAt ?? undefined, seenAmount: seen.amount } } : undefined
+
 export type ReviewType = 'receipt' | 'expense' | 'cash'
 
 /** One row of a review queue — the overview panel is derived from a list of these. */
@@ -32,6 +41,8 @@ export interface ReviewQueueItem {
   preApproved: boolean
   /** Expenses only (rev 53) — when the Cashier sent it for the FM's review. */
   approvalRequestedAt: string | null
+  /** rev 110 — changed and resubmitted by the cashier, not yet verified. */
+  changedByCashier?: boolean
 }
 
 /** The Finance Manager's queue for one document type (open claims / recently closed are receipts only). */
@@ -98,11 +109,11 @@ export const reviewApi = {
     return api.get<FmQueue>(`/api/v1/review/fm/${fmSegment(t)}`)
   },
 
-  verify(t: ReviewType, id: number) {
-    return api.post<AnyReviewDoc>(`${base(t)}/${id}/verify`)
+  verify(t: ReviewType, id: number, seen?: Seen) {
+    return api.post<AnyReviewDoc>(`${base(t)}/${id}/verify`, undefined, seenParams(seen))
   },
-  bulkVerify(t: 'receipt' | 'expense', ids: number[]) {
-    return api.post<BulkVerifyResponse>(`${base(t)}/bulk-verify`, { ids })
+  bulkVerify(t: 'receipt' | 'expense', ids: number[], seen?: Record<number, Seen>) {
+    return api.post<BulkVerifyResponse>(`${base(t)}/bulk-verify`, { ids, seen })
   },
   /** `comment` (rev 76) is the Finance Manager's optional "approved because …" — used for expenses. */
   approve(t: ReviewType, id: number, comment?: string) {
@@ -144,8 +155,8 @@ export const reviewApi = {
   directApproveReceipt(id: number) {
     return api.post<ReceiveDocument>(`/api/v1/receipts/${id}/direct-approve`)
   },
-  bulkDirectApproveReceipts(ids: number[]) {
-    return api.post<BulkApproveResponse>('/api/v1/receipts/direct-approve', { ids })
+  bulkDirectApproveReceipts(ids: number[], seen?: Record<number, Seen>) {
+    return api.post<BulkApproveResponse>('/api/v1/receipts/direct-approve', { ids, seen })
   },
   /** FM (rev 53) — over-limit expense drafts cashiers sent for pre-approval, oldest first. */
   fmExpenseRequests() {
